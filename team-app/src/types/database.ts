@@ -221,6 +221,16 @@ export interface Trainer {
   id: string;
   name: string;
   email: string;
+  club_id: string;
+  team_id: string | null;
+  is_club_admin: boolean;
+}
+
+export interface Team {
+  id: string;
+  club_id: string;
+  name: string;
+  created_at: string;
 }
 
 export interface Viewer {

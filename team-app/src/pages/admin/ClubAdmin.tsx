@@ -1,0 +1,215 @@
+import { useCallback, useEffect, useState } from 'react';
+import { supabase } from '../../lib/supabase';
+import { LoadingSpinner } from '../../components/LoadingSpinner';
+import { ErrorNote } from '../../components/ErrorNote';
+import { useTipoffLoader } from '../../hooks/useTipoffLoader';
+import { useAuth } from '../../context/AuthContext';
+import type { Team } from '../../types/database';
+
+// Neuer Reiter nur für Vereins-Admins (trainers.is_club_admin): Mannschaften
+// anlegen und pro Mannschaft einen eigenen Trainer-Login dafür erzeugen.
+// Der laufende Betrieb jeder Mannschaft bleibt bewusst beim jeweils eigenen
+// Trainer-Account — hier geht es nur ums Anlegen, siehe README.
+
+function CreateTeamForm({ onCreated }: { onCreated: () => void }) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function create() {
+    if (!name.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { error: rpcError } = await supabase.rpc('create_team', { p_name: name.trim() });
+      if (rpcError) throw rpcError;
+      setName('');
+      onCreated();
+    } catch {
+      setError('Mannschaft konnte nicht angelegt werden.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-to-xl border border-to-border bg-to-surface p-4">
+      <span className="to-data text-[10px] tracking-[0.12em] text-to-text3">NEUE MANNSCHAFT ANLEGEN</span>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          create();
+        }}
+        className="flex gap-2"
+      >
+        <input
+          className="h-11 min-w-0 flex-1 rounded-to-md border border-to-line bg-to-bg px-3.5 text-sm text-to-text placeholder:text-to-textDisabled"
+          placeholder="z. B. U14"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <button type="submit" disabled={busy || !name.trim()} className="btn-primary h-11 shrink-0 px-4.5 text-sm">
+          Anlegen
+        </button>
+      </form>
+      {error && <span className="text-[12px] text-to-dangerText">{error}</span>}
+      <span className="text-[11px] leading-relaxed text-to-textDisabled">
+        Danach kannst du direkt den ersten Trainer-Login für diese Mannschaft anlegen.
+      </span>
+    </div>
+  );
+}
+
+function AddTrainerForm({ team, onDone }: { team: Team; onDone: () => void }) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+
+  async function submit() {
+    if (!name.trim() || !email.trim() || password.length < 8) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const {
+        data: { session }
+      } = await supabase.auth.getSession();
+      if (!session) throw new Error('no_session');
+
+      const res = await fetch('/api/admin-create-trainer', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`
+        },
+        body: JSON.stringify({ teamId: team.id, name: name.trim(), email: email.trim(), password })
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? 'unknown_error');
+
+      setName('');
+      setEmail('');
+      setPassword('');
+      setSuccess(true);
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error && err.message !== 'unknown_error' ? err.message : 'Trainer konnte nicht angelegt werden.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+      className="flex flex-col gap-2 border-t border-to-surface2 px-3.5 py-3"
+    >
+      <span className="to-data text-[9px] tracking-[0.12em] text-to-text3">TRAINER-LOGIN FÜR {team.name.toUpperCase()}</span>
+      <input
+        className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
+        placeholder="Name"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <input
+        className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
+        placeholder="E-Mail"
+        type="email"
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+      />
+      <input
+        className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
+        placeholder="Passwort (mind. 8 Zeichen)"
+        type="password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+      />
+      <button
+        type="submit"
+        disabled={busy || !name.trim() || !email.trim() || password.length < 8}
+        className="btn-primary h-10 shrink-0 text-sm"
+      >
+        Trainer-Login anlegen
+      </button>
+      {error && <span className="text-[12px] text-to-dangerText">{error}</span>}
+      {success && <span className="text-[12px] text-to-accent">Login angelegt — die Zugangsdaten jetzt an den Trainer weitergeben.</span>}
+    </form>
+  );
+}
+
+export function ClubAdmin() {
+  const { trainer } = useAuth();
+  const [teams, setTeams] = useState<Team[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [openTeamId, setOpenTeamId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setError(null);
+    const { data, error: loadError } = await supabase.from('teams').select('*').order('name');
+    if (loadError) {
+      setError('Mannschaften konnten nicht geladen werden.');
+      return;
+    }
+    setTeams((data as Team[]) ?? []);
+  }, []);
+
+  useEffect(() => {
+    load().catch(() => setError('Mannschaften konnten nicht geladen werden.'));
+  }, [load]);
+
+  const showLoader = useTipoffLoader(!teams);
+
+  if (error) return <ErrorNote message={error} />;
+  if (showLoader) return <LoadingSpinner />;
+  if (!teams) return null;
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      <div className="flex flex-col gap-2.5 rounded-to-xl border border-to-border bg-to-surface p-4">
+        <span className="to-data text-[10px] tracking-[0.12em] text-to-textDisabled">VEREINSVERWALTUNG</span>
+        <span className="text-[12px] leading-relaxed text-to-text3">
+          Hier legst du neue Mannschaften an und gibst jeder einen eigenen Trainer-Login. Dein eigener Login ({trainer?.email})
+          bleibt unverändert für deine bisherige Mannschaft gültig.
+        </span>
+      </div>
+
+      <CreateTeamForm onCreated={load} />
+
+      <div className="flex items-center gap-3">
+        <span className="to-data text-[10px] tracking-[0.12em] text-to-textDisabled">MANNSCHAFTEN · {teams.length}</span>
+        <span className="h-px flex-1 bg-to-divider" />
+      </div>
+
+      {teams.length > 0 ? (
+        <div className="flex flex-col overflow-hidden rounded-to-2xl border border-to-border bg-to-surface">
+          {teams.map((team) => (
+            <div key={team.id} className="border-t border-to-surface2 first:border-t-0">
+              <button
+                type="button"
+                onClick={() => setOpenTeamId(openTeamId === team.id ? null : team.id)}
+                className="flex min-h-[56px] w-full items-center gap-2.5 px-3.5 py-2.5 text-left"
+              >
+                <span className="truncate text-sm font-semibold -tracking-[0.01em] text-to-text">{team.name}</span>
+                <span className="to-data ml-auto shrink-0 text-[11px] text-to-accent">
+                  {openTeamId === team.id ? 'Schließen' : 'Trainer hinzufügen'}
+                </span>
+              </button>
+              {openTeamId === team.id && <AddTrainerForm team={team} onDone={() => setOpenTeamId(null)} />}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-1.5 rounded-to-xl border border-dashed border-to-line bg-to-surface p-6 text-center">
+          <span className="text-sm font-semibold text-to-text">Noch keine Mannschaft</span>
+          <span className="text-xs leading-relaxed text-to-textDisabled">Leg oben die erste neue Mannschaft an.</span>
+        </div>
+      )}
+    </div>
+  );
+}

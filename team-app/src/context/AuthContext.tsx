@@ -18,6 +18,7 @@ interface AuthState {
   player: Player | null;
   viewer: Viewer | null;
   isAdmin: boolean;
+  isClubAdmin: boolean;
   passwordRecovery: boolean;
   clearPasswordRecovery: () => void;
   loginTrainer: (email: string, password: string) => Promise<void>;
@@ -50,7 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: trainerRow } = await supabase
       .from('trainers')
-      .select('id, name, email')
+      .select('id, name, email, club_id, team_id, is_club_admin')
       .eq('id', session.user.id)
       .maybeSingle();
 
@@ -173,6 +174,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // A player can be flagged as an admin (e.g. a playing coach) — they keep
   // the normal player role/home screen, but get trainer-only permissions too.
   const isAdmin = role === 'trainer' || (role === 'player' && !!player?.is_admin);
+  const isClubAdmin = role === 'trainer' && !!trainer?.is_club_admin;
 
   const value = useMemo(
     () => ({
@@ -181,6 +183,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       player,
       viewer,
       isAdmin,
+      isClubAdmin,
       passwordRecovery,
       clearPasswordRecovery,
       loginTrainer,
@@ -194,6 +197,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       player,
       viewer,
       isAdmin,
+      isClubAdmin,
       passwordRecovery,
       clearPasswordRecovery,
       loginTrainer,
