@@ -247,13 +247,683 @@ interface ReminderOffsetRow {
 
 async function fetchReminderOffsets(
   supabase: SupabaseClient,
-  area: ReminderOffsetRow['area']
+  area: ReminderOffsetRow['area'],
+  scope: { teamId?: string; clubId?: string }
 ): Promise<{ type: ReminderSlot; minutes: number }[]> {
-  const { data } = await withRetry(() => supabase.from('reminder_offsets').select('minutes_before').eq('area', area));
+  let query = supabase.from('reminder_offsets').select('minutes_before').eq('area', area);
+  if (scope.teamId) query = query.eq('team_id', scope.teamId);
+  if (scope.clubId) query = query.eq('club_id', scope.clubId);
+  const { data } = await withRetry(() => query);
   return ((data as { minutes_before: number }[] | null) ?? []).map((r) => ({
     type: String(r.minutes_before),
     minutes: r.minutes_before
   }));
+}
+
+// --- Mandantenfähigkeit: jede Benachrichtigung geht nur an die Spieler/
+// Betrachter/Trainer EINER Mannschaft (oder, beim Kampfgericht, EINES
+// Vereins) statt wie vor der Mehr-Mannschafts-Umstellung an alle
+// push_subscriptions im System. Diese Helper lösen für eine gegebene
+// team_id/club_id die passenden auth_user_ids auf.
+
+async function getTeamIdForGame(supabase: SupabaseClient, gameId: string): Promise<string | null> {
+  const { data } = await withRetry(() => supabase.from('games').select('team_id').eq('id', gameId).maybeSingle());
+  return (data as { team_id: string } | null)?.team_id ?? null;
+}
+
+interface TeamAudienceOptions {
+  players?: boolean;
+  activeOnly?: boolean;
+  viewers?: boolean;
+  trainers?: boolean;
+}
+
+// Trainer-Teilmenge einer Mannschaft: der/die eigene(n) Trainer PLUS
+// Vereins-Admins (Abteilungsleiter) desselben Vereins — ein Abteilungsleiter
+// soll Benachrichtigungen für jede seiner Mannschaften sehen können.
+async function getTeamTrainerAuthUserIds(supabase: SupabaseClient, teamId: string): Promise<string[]> {
+  const { data: team } = await withRetry(() => supabase.from('teams').select('club_id').eq('id', teamId).maybeSingle());
+  const clubId = (team as { club_id: string } | null)?.club_id ?? null;
+
+  const [teamTrainersRes, clubAdminsRes] = await Promise.all([
+    withRetry(() => supabase.from('trainers').select('id').eq('team_id', teamId)),
+    clubId
+      ? withRetry(() => supabase.from('trainers').select('id').eq('club_id', clubId).eq('is_club_admin', true))
+      : Promise.resolve({ data: [] as { id: string }[], error: null })
+  ]);
+
+  const ids = [
+    ...(((teamTrainersRes.data as { id: string }[] | null) ?? []).map((t) => t.id)),
+    ...(((clubAdminsRes.data as { id: string }[] | null) ?? []).map((t) => t.id))
+  ];
+  return [...new Set(ids)];
+}
+
+async function getTeamAudienceAuthUserIds(
+  supabase: SupabaseClient,
+  teamId: string,
+  opts: TeamAudienceOptions
+): Promise<string[]> {
+  const authUserIds: string[] = [];
+
+  if (opts.players) {
+    let playersQuery = supabase.from('players').select('id').eq('team_id', teamId);
+    if (opts.activeOnly) playersQuery = playersQuery.eq('is_active', true);
+    const { data: players } = await withRetry(() => playersQuery);
+    const playerIds = ((players as { id: string }[] | null) ?? []).map((p) => p.id);
+    if (playerIds.length > 0) {
+      const { data: links } = await withRetry(() => supabase.from('player_auth_links').select('auth_user_id').in('player_id', playerIds));
+      authUserIds.push(...((links as { auth_user_id: string }[] | null) ?? []).map((l) => l.auth_user_id));
+    }
+  }
+
+  if (opts.viewers) {
+    const { data: viewers } = await withRetry(() => supabase.from('viewers').select('id').eq('team_id', teamId));
+    const viewerIds = ((viewers as { id: string }[] | null) ?? []).map((v) => v.id);
+    if (viewerIds.length > 0) {
+      const { data: links } = await withRetry(() => supabase.from('viewer_auth_links').select('auth_user_id').in('viewer_id', viewerIds));
+      authUserIds.push(...((links as { auth_user_id: string }[] | null) ?? []).map((l) => l.auth_user_id));
+    }
+  }
+
+  if (opts.trainers) {
+    authUserIds.push(...(await getTeamTrainerAuthUserIds(supabase, teamId)));
+  }
+
+  return [...new Set(authUserIds)];
+}
+
+// Für Benachrichtigungsarten, die bisher an ALLE push_subscriptions gingen
+// (Live-Ticker, Trainingsausfall, Kader veröffentlicht): jetzt an Spieler +
+// Betrachter + Trainer/Vereins-Admins EINER Mannschaft statt systemweit.
+async function getTeamBroadcastAuthUserIds(supabase: SupabaseClient, teamId: string): Promise<string[]> {
+  return getTeamAudienceAuthUserIds(supabase, teamId, { players: true, viewers: true, trainers: true });
+}
+
+interface ReminderRunResult {
+  sent: number;
+  attempted: number;
+  removed: number;
+  skipped?: string;
+  error?: string;
+  teamId?: string;
+  clubId?: string;
+}
+
+// training-reminders/squad-reminders laufen per pg_cron EINMAL für die
+// gesamte Installation, nicht pro Mannschaft getriggert — seit der
+// Mehr-Mannschafts-Umstellung deshalb hier pro Mannschaft einzeln
+// ausgeführt (jede Mannschaft hat eigene Trainings/Spiele/Erinnerungs-
+// Einstellungen) und am Ende aufsummiert.
+async function runTrainingRemindersForTeam(supabase: SupabaseClient, teamId: string): Promise<ReminderRunResult> {
+  try {
+    const [remindersFlagRes, trainingsRes, overridesRes, playersRes, absencesFlagRes] = await Promise.all([
+      withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'reminders').eq('team_id', teamId).maybeSingle()),
+      withRetry(() => supabase.from('trainings').select('*').eq('team_id', teamId)),
+      withRetry(() => supabase.from('training_overrides').select('*').eq('team_id', teamId)),
+      withRetry(() => supabase.from('players').select('*').eq('team_id', teamId).eq('is_active', true)),
+      withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'absences').eq('team_id', teamId).maybeSingle())
+    ]);
+
+    const queryError = remindersFlagRes.error ?? trainingsRes.error ?? overridesRes.error ?? playersRes.error ?? absencesFlagRes.error;
+    if (queryError) {
+      // eslint-disable-next-line no-console
+      console.error('notify[training-reminders] query error', teamId, queryError);
+      return { sent: 0, attempted: 0, removed: 0, error: queryError.message, teamId };
+    }
+
+    if (!remindersFlagRes.data?.enabled) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'reminders_disabled', teamId };
+    }
+
+    const now = new Date();
+    const occurrence = nextTrainingOccurrences(
+      (trainingsRes.data as Training[]) ?? [],
+      1,
+      now,
+      (overridesRes.data as TrainingOverride[]) ?? []
+    )[0];
+    if (!occurrence) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'no_upcoming_training', teamId };
+    }
+
+    const [h, m] = occurrence.training.start_time.split(':').map(Number);
+    const [y, mo, d] = occurrence.date.split('-').map(Number);
+    const startsAt = berlinTimeToUtc(y, mo, d, h, m);
+    if (startsAt <= now) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'already_started', teamId };
+    }
+
+    const offsets = await fetchReminderOffsets(supabase, 'training', { teamId });
+    const dueTypes = offsets.map((o) => ({ type: o.type, ms: o.minutes * 60_000 })).filter((o) => startsAt.getTime() - o.ms <= now.getTime());
+    if (dueTypes.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'not_due_yet', teamId };
+    }
+
+    const rsvpRes = await withRetry(() =>
+      supabase.from('training_rsvps').select('player_id').eq('training_id', occurrence.training.id).eq('session_date', occurrence.date)
+    );
+    if (rsvpRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[training-reminders] query error', teamId, rsvpRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: rsvpRes.error.message, teamId };
+    }
+    const respondedIds = new Set(((rsvpRes.data as { player_id: string }[] | null) ?? []).map((r) => r.player_id));
+
+    let absentIds = new Set<string>();
+    if (absencesFlagRes.data?.enabled) {
+      const absenceRes = await withRetry(() =>
+        supabase.from('player_absences').select('player_id').lte('start_date', occurrence.date).gte('end_date', occurrence.date)
+      );
+      if (absenceRes.error) {
+        // eslint-disable-next-line no-console
+        console.error('notify[training-reminders] query error', teamId, absenceRes.error);
+        return { sent: 0, attempted: 0, removed: 0, error: absenceRes.error.message, teamId };
+      }
+      absentIds = new Set(((absenceRes.data as Pick<PlayerAbsence, 'player_id'>[] | null) ?? []).map((r) => r.player_id));
+    }
+
+    const targetPlayers = ((playersRes.data as Player[]) ?? []).filter((p) => !respondedIds.has(p.id) && !absentIds.has(p.id));
+    if (targetPlayers.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'no_target_players', teamId };
+    }
+
+    const logRes = await withRetry(() =>
+      supabase
+        .from('training_reminder_log')
+        .select('player_id, reminder_type')
+        .eq('training_id', occurrence.training.id)
+        .eq('session_date', occurrence.date)
+        .in('player_id', targetPlayers.map((p) => p.id))
+    );
+    if (logRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[training-reminders] query error', teamId, logRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: logRes.error.message, teamId };
+    }
+    const alreadySent = new Set(
+      ((logRes.data as { player_id: string; reminder_type: string }[] | null) ?? []).map((r) => `${r.player_id}:${r.reminder_type}`)
+    );
+
+    const candidates = dueTypes.flatMap((type) =>
+      targetPlayers.filter((p) => !alreadySent.has(`${p.id}:${type.type}`)).map((player) => ({ player, type: type.type }))
+    );
+    if (candidates.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'no_candidates', teamId };
+    }
+
+    const claimRows = candidates.map(({ player, type }) => ({
+      training_id: occurrence.training.id,
+      session_date: occurrence.date,
+      player_id: player.id,
+      reminder_type: type
+    }));
+    const claimRes = await supabase
+      .from('training_reminder_log')
+      .upsert(claimRows, { onConflict: 'training_id,session_date,player_id,reminder_type', ignoreDuplicates: true })
+      .select('player_id, reminder_type');
+    if (claimRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[training-reminders] query error', teamId, claimRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: claimRes.error.message, teamId };
+    }
+    const claimedKeys = new Set(
+      ((claimRes.data as { player_id: string; reminder_type: string }[] | null) ?? []).map((r) => `${r.player_id}:${r.reminder_type}`)
+    );
+    const toSend = candidates.filter(({ player, type }) => claimedKeys.has(`${player.id}:${type}`));
+    if (toSend.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'already_claimed', teamId };
+    }
+
+    const linkRes = await withRetry(() =>
+      supabase.from('player_auth_links').select('player_id, auth_user_id').in('player_id', targetPlayers.map((p) => p.id))
+    );
+    if (linkRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[training-reminders] query error', teamId, linkRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: linkRes.error.message, teamId };
+    }
+    const authUserIdsByPlayer = new Map<string, string[]>();
+    for (const row of (linkRes.data as { player_id: string; auth_user_id: string }[] | null) ?? []) {
+      const list = authUserIdsByPlayer.get(row.player_id) ?? [];
+      list.push(row.auth_user_id);
+      authUserIdsByPlayer.set(row.player_id, list);
+    }
+    const authUserIds = [...authUserIdsByPlayer.values()].flat();
+
+    const subRes = await withRetry(() =>
+      supabase
+        .from('push_subscriptions')
+        .select('id, user_id, endpoint, p256dh, auth_key')
+        .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000'])
+    );
+    if (subRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[training-reminders] query error', teamId, subRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: subRes.error.message, teamId };
+    }
+    const subsByAuthUser = new Map<string, PushSubRow[]>();
+    for (const sub of (subRes.data as PushSubRow[] | null) ?? []) {
+      const list = subsByAuthUser.get(sub.user_id) ?? [];
+      list.push(sub);
+      subsByAuthUser.set(sub.user_id, list);
+    }
+
+    const staleSubIds: string[] = [];
+    let sent = 0;
+    const title = `Training ${fmtWeekdayShort(occurrence.date)} ${fmtTime(occurrence.training.start_time)} Uhr`;
+    await Promise.all(
+      toSend.map(async ({ player }) => {
+        const playerAuthUserIds = authUserIdsByPlayer.get(player.id) ?? [];
+        const subs = playerAuthUserIds.flatMap((authUserId) => subsByAuthUser.get(authUserId) ?? []);
+        const firstName = player.name.split(' ')[0];
+        const payload = JSON.stringify({ title, body: `${firstName}, bist du dabei?`, url: '/#training' });
+        const { sent: subSent, staleIds } = await broadcastPush(subs, payload);
+        sent += subSent;
+        staleSubIds.push(...staleIds);
+      })
+    );
+    await cleanupStale(supabase, staleSubIds);
+    return { sent, attempted: toSend.length, removed: staleSubIds.length, teamId };
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('notify[training-reminders] unexpected error', teamId, err);
+    return { sent: 0, attempted: 0, removed: 0, error: String(err), teamId };
+  }
+}
+
+interface OfficiatingGameRow {
+  id: string;
+  game_date: string;
+  game_time: string | null;
+  opponent_teams: string;
+  opponent: string | null;
+  location: string;
+}
+interface OfficiatingTaskRow {
+  id: string;
+  officiating_game_id: string;
+  task_type: OfficiatingTaskType;
+  assigned_player_id: string | null;
+}
+interface OfficiatingCandidatePlayer {
+  id: string;
+  name: string;
+  team_id: string;
+}
+
+// Kampfgericht ist vereinsweit geteilt (eine Mannschaft richtet keine
+// eigene Kampfgericht-Instanz ein, siehe Rückfrage zur Mehr-Mannschafts-
+// Umstellung) — Spiele/Aufgaben/Erinnerungs-Einstellungen sind deshalb pro
+// VEREIN (club_id) statt pro Mannschaft. Ob eine Erinnerung tatsächlich
+// verschickt wird, hängt aber weiterhin von den Feature-Flags ("reminders",
+// "officiating") der MANNSCHAFT des jeweils eingeteilten Spielers ab —
+// die Flags selbst bleiben unverändert pro Mannschaft (eine Mannschaft kann
+// die Kampfgericht-Ansicht z. B. ausblenden, ohne den ganzen Verein zu
+// beeinflussen).
+async function runOfficiatingRemindersForClub(supabase: SupabaseClient, clubId: string): Promise<ReminderRunResult> {
+  try {
+    const [gamesRes, tasksRes] = await Promise.all([
+      withRetry(() => supabase.from('officiating_games').select('*').eq('club_id', clubId).not('game_time', 'is', null)),
+      withRetry(() => supabase.from('officiating_tasks').select('*').eq('club_id', clubId).not('assigned_player_id', 'is', null))
+    ]);
+    const queryError = gamesRes.error ?? tasksRes.error;
+    if (queryError) {
+      // eslint-disable-next-line no-console
+      console.error('notify[officiating-reminders] query error', clubId, queryError);
+      return { sent: 0, attempted: 0, removed: 0, error: queryError.message, clubId };
+    }
+
+    const offsets = await fetchReminderOffsets(supabase, 'officiating', { clubId });
+    if (offsets.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'offsets_disabled', clubId };
+    }
+
+    const now = new Date();
+    const games = (gamesRes.data as OfficiatingGameRow[]) ?? [];
+    const tasks = (tasksRes.data as OfficiatingTaskRow[]) ?? [];
+
+    interface Candidate {
+      task: OfficiatingTaskRow;
+      game: OfficiatingGameRow;
+      type: ReminderSlot;
+      playerId: string;
+    }
+    const candidates: Candidate[] = [];
+    for (const game of games) {
+      if (!game.game_time) continue;
+      const [y, mo, d] = game.game_date.split('-').map(Number);
+      const [h, m] = game.game_time.split(':').map(Number);
+      const startsAt = berlinTimeToUtc(y, mo, d, h, m);
+      if (startsAt <= now) continue;
+
+      const gameTasks = tasks.filter((t) => t.officiating_game_id === game.id);
+      for (const task of gameTasks) {
+        if (!task.assigned_player_id) continue;
+        for (const offset of offsets) {
+          if (startsAt.getTime() - offset.minutes * 60_000 <= now.getTime()) {
+            candidates.push({ task, game, type: offset.type, playerId: task.assigned_player_id });
+          }
+        }
+      }
+    }
+    if (candidates.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'not_due_yet', clubId };
+    }
+
+    const candidatePlayerIds = [...new Set(candidates.map((c) => c.playerId))];
+    const playersRes = await withRetry(() =>
+      supabase.from('players').select('id, name, team_id').in('id', candidatePlayerIds).eq('is_active', true)
+    );
+    if (playersRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[officiating-reminders] query error', clubId, playersRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: playersRes.error.message, clubId };
+    }
+    const playersById = new Map(((playersRes.data as OfficiatingCandidatePlayer[] | null) ?? []).map((p) => [p.id, p] as const));
+
+    // Jede Mannschaft entscheidet selbst per Feature-Flag, ob sie an
+    // Kampfgericht-Erinnerungen teilnimmt (siehe Kommentar oben).
+    const candidateTeamIds = [...new Set([...playersById.values()].map((p) => p.team_id))];
+    const flagsRes =
+      candidateTeamIds.length > 0
+        ? await withRetry(() =>
+            supabase.from('feature_flags').select('team_id, key, enabled').in('team_id', candidateTeamIds).in('key', ['reminders', 'officiating'])
+          )
+        : { data: [] as { team_id: string; key: string; enabled: boolean }[], error: null };
+    if (flagsRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[officiating-reminders] query error', clubId, flagsRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: flagsRes.error.message, clubId };
+    }
+    const enabledKeysByTeam = new Map<string, Set<string>>();
+    for (const row of (flagsRes.data as { team_id: string; key: string; enabled: boolean }[] | null) ?? []) {
+      if (!row.enabled) continue;
+      const set = enabledKeysByTeam.get(row.team_id) ?? new Set<string>();
+      set.add(row.key);
+      enabledKeysByTeam.set(row.team_id, set);
+    }
+    const teamParticipates = (teamId: string) => {
+      const keys = enabledKeysByTeam.get(teamId);
+      return !!keys?.has('reminders') && !!keys?.has('officiating');
+    };
+
+    const eligibleCandidates = candidates
+      .map((c) => ({ ...c, player: playersById.get(c.playerId) }))
+      .filter((c): c is Candidate & { player: OfficiatingCandidatePlayer } => !!c.player && teamParticipates(c.player.team_id));
+    if (eligibleCandidates.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'no_eligible_candidates', clubId };
+    }
+
+    const logRes = await withRetry(() =>
+      supabase
+        .from('officiating_reminder_log')
+        .select('officiating_task_id, reminder_type')
+        .in('officiating_task_id', eligibleCandidates.map((c) => c.task.id))
+    );
+    if (logRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[officiating-reminders] query error', clubId, logRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: logRes.error.message, clubId };
+    }
+    const alreadySent = new Set(
+      ((logRes.data as { officiating_task_id: string; reminder_type: string }[] | null) ?? []).map((r) => `${r.officiating_task_id}:${r.reminder_type}`)
+    );
+    const stillCandidates = eligibleCandidates.filter((c) => !alreadySent.has(`${c.task.id}:${c.type}`));
+    if (stillCandidates.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'already_claimed', clubId };
+    }
+
+    const claimRows = stillCandidates.map((c) => ({ officiating_task_id: c.task.id, reminder_type: c.type }));
+    const claimRes = await supabase
+      .from('officiating_reminder_log')
+      .upsert(claimRows, { onConflict: 'officiating_task_id,reminder_type', ignoreDuplicates: true })
+      .select('officiating_task_id, reminder_type');
+    if (claimRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[officiating-reminders] query error', clubId, claimRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: claimRes.error.message, clubId };
+    }
+    const claimedKeys = new Set(
+      ((claimRes.data as { officiating_task_id: string; reminder_type: string }[] | null) ?? []).map((r) => `${r.officiating_task_id}:${r.reminder_type}`)
+    );
+    const toSend = stillCandidates.filter((c) => claimedKeys.has(`${c.task.id}:${c.type}`));
+    if (toSend.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'already_claimed', clubId };
+    }
+
+    const playerIds = [...new Set(toSend.map((c) => c.player.id))];
+    const linkRes = await withRetry(() => supabase.from('player_auth_links').select('player_id, auth_user_id').in('player_id', playerIds));
+    if (linkRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[officiating-reminders] query error', clubId, linkRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: linkRes.error.message, clubId };
+    }
+    const authUserIdsByPlayer = new Map<string, string[]>();
+    for (const row of (linkRes.data as { player_id: string; auth_user_id: string }[] | null) ?? []) {
+      const list = authUserIdsByPlayer.get(row.player_id) ?? [];
+      list.push(row.auth_user_id);
+      authUserIdsByPlayer.set(row.player_id, list);
+    }
+    const authUserIds = [...authUserIdsByPlayer.values()].flat();
+
+    const subRes = await withRetry(() =>
+      supabase
+        .from('push_subscriptions')
+        .select('id, user_id, endpoint, p256dh, auth_key')
+        .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000'])
+    );
+    if (subRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[officiating-reminders] query error', clubId, subRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: subRes.error.message, clubId };
+    }
+    const subsByAuthUser = new Map<string, PushSubRow[]>();
+    for (const sub of (subRes.data as PushSubRow[] | null) ?? []) {
+      const list = subsByAuthUser.get(sub.user_id) ?? [];
+      list.push(sub);
+      subsByAuthUser.set(sub.user_id, list);
+    }
+
+    const staleSubIds: string[] = [];
+    let sent = 0;
+    await Promise.all(
+      toSend.map(async (c) => {
+        const playerAuthUserIds = authUserIdsByPlayer.get(c.player.id) ?? [];
+        const subs = playerAuthUserIds.flatMap((authUserId) => subsByAuthUser.get(authUserId) ?? []);
+        const firstName = c.player.name.split(' ')[0];
+        const payload = JSON.stringify({
+          title: `Kampfgericht ${fmtWeekdayShort(c.game.game_date)} ${fmtTime(c.game.game_time!)} Uhr`,
+          body: `${firstName}, du bist für "${OFFICIATING_TASK_LABELS[c.task.task_type]}" eingeteilt (${officiatingGameLabel(c.game)}).`,
+          url: '/kampfgericht'
+        });
+        const { sent: subSent, staleIds } = await broadcastPush(subs, payload);
+        sent += subSent;
+        staleSubIds.push(...staleIds);
+      })
+    );
+    await cleanupStale(supabase, staleSubIds);
+    return { sent, attempted: toSend.length, removed: staleSubIds.length, clubId };
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('notify[officiating-reminders] unexpected error', clubId, err);
+    return { sent: 0, attempted: 0, removed: 0, error: String(err), clubId };
+  }
+}
+
+// squad-reminders läuft wie training-reminders per pg_cron einmal für die
+// gesamte Installation — seit der Mehr-Mannschafts-Umstellung hier pro
+// Mannschaft einzeln ausgeführt.
+async function runSquadRemindersForTeam(supabase: SupabaseClient, teamId: string): Promise<ReminderRunResult> {
+  try {
+    const [remindersFlagRes, gamesRes, squadRes, playersRes] = await Promise.all([
+      withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'reminders').eq('team_id', teamId).maybeSingle()),
+      withRetry(() =>
+        supabase.from('games').select('id, game_date, game_time, opponent, squad_published').eq('team_id', teamId).eq('squad_published', true)
+      ),
+      withRetry(() => supabase.from('game_squad').select('*').eq('is_selected', true).eq('confirmation', 'pending')),
+      withRetry(() => supabase.from('players').select('*').eq('team_id', teamId).eq('is_active', true))
+    ]);
+    const queryError = remindersFlagRes.error ?? gamesRes.error ?? squadRes.error ?? playersRes.error;
+    if (queryError) {
+      // eslint-disable-next-line no-console
+      console.error('notify[squad-reminders] query error', teamId, queryError);
+      return { sent: 0, attempted: 0, removed: 0, error: queryError.message, teamId };
+    }
+
+    if (!remindersFlagRes.data?.enabled) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'reminders_disabled', teamId };
+    }
+
+    const offsets = await fetchReminderOffsets(supabase, 'squad', { teamId });
+    if (offsets.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'offsets_disabled', teamId };
+    }
+
+    const now = new Date();
+    interface GameRow {
+      id: string;
+      game_date: string;
+      game_time: string;
+      opponent: string;
+      squad_published: boolean;
+    }
+    interface GameSquadRow {
+      game_id: string;
+      player_id: string;
+      is_selected: boolean;
+      confirmation: string;
+    }
+    const games = (gamesRes.data as GameRow[]) ?? [];
+    // game_squad trägt keine eigene team_id (ergibt sich aus games.team_id) —
+    // games ist hier schon auf diese Mannschaft gefiltert, daher reicht ein
+    // Abgleich gegen deren game-ids.
+    const teamGameIds = new Set(games.map((g) => g.id));
+    const pendingSquadRows = ((squadRes.data as GameSquadRow[]) ?? []).filter((s) => teamGameIds.has(s.game_id));
+    const playersById = new Map(((playersRes.data as Player[]) ?? []).map((p) => [p.id, p] as const));
+
+    interface Candidate {
+      game: GameRow;
+      type: ReminderSlot;
+      player: Player;
+    }
+    const candidates: Candidate[] = [];
+    for (const game of games) {
+      const [y, mo, d] = game.game_date.split('-').map(Number);
+      const [h, m] = game.game_time.split(':').map(Number);
+      const startsAt = berlinTimeToUtc(y, mo, d, h, m);
+      if (startsAt <= now) continue;
+
+      const pendingForGame = pendingSquadRows.filter((s) => s.game_id === game.id);
+      for (const squadRow of pendingForGame) {
+        const player = playersById.get(squadRow.player_id);
+        if (!player) continue;
+        for (const offset of offsets) {
+          if (startsAt.getTime() - offset.minutes * 60_000 <= now.getTime()) {
+            candidates.push({ game, type: offset.type, player });
+          }
+        }
+      }
+    }
+    if (candidates.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'not_due_yet', teamId };
+    }
+
+    const logRes = await withRetry(() =>
+      supabase.from('squad_reminder_log').select('game_id, player_id, reminder_type').in('game_id', candidates.map((c) => c.game.id))
+    );
+    if (logRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[squad-reminders] query error', teamId, logRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: logRes.error.message, teamId };
+    }
+    const alreadySent = new Set(
+      ((logRes.data as { game_id: string; player_id: string; reminder_type: string }[] | null) ?? []).map(
+        (r) => `${r.game_id}:${r.player_id}:${r.reminder_type}`
+      )
+    );
+    const stillCandidates = candidates.filter((c) => !alreadySent.has(`${c.game.id}:${c.player.id}:${c.type}`));
+    if (stillCandidates.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'already_claimed', teamId };
+    }
+
+    const claimRows = stillCandidates.map((c) => ({ game_id: c.game.id, player_id: c.player.id, reminder_type: c.type }));
+    const claimRes = await supabase
+      .from('squad_reminder_log')
+      .upsert(claimRows, { onConflict: 'game_id,player_id,reminder_type', ignoreDuplicates: true })
+      .select('game_id, player_id, reminder_type');
+    if (claimRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[squad-reminders] query error', teamId, claimRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: claimRes.error.message, teamId };
+    }
+    const claimedKeys = new Set(
+      ((claimRes.data as { game_id: string; player_id: string; reminder_type: string }[] | null) ?? []).map(
+        (r) => `${r.game_id}:${r.player_id}:${r.reminder_type}`
+      )
+    );
+    const toSend = stillCandidates.filter((c) => claimedKeys.has(`${c.game.id}:${c.player.id}:${c.type}`));
+    if (toSend.length === 0) {
+      return { sent: 0, attempted: 0, removed: 0, skipped: 'already_claimed', teamId };
+    }
+
+    const playerIds = [...new Set(toSend.map((c) => c.player.id))];
+    const linkRes = await withRetry(() => supabase.from('player_auth_links').select('player_id, auth_user_id').in('player_id', playerIds));
+    if (linkRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[squad-reminders] query error', teamId, linkRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: linkRes.error.message, teamId };
+    }
+    const authUserIdsByPlayer = new Map<string, string[]>();
+    for (const row of (linkRes.data as { player_id: string; auth_user_id: string }[] | null) ?? []) {
+      const list = authUserIdsByPlayer.get(row.player_id) ?? [];
+      list.push(row.auth_user_id);
+      authUserIdsByPlayer.set(row.player_id, list);
+    }
+    const authUserIds = [...authUserIdsByPlayer.values()].flat();
+
+    const subRes = await withRetry(() =>
+      supabase
+        .from('push_subscriptions')
+        .select('id, user_id, endpoint, p256dh, auth_key')
+        .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000'])
+    );
+    if (subRes.error) {
+      // eslint-disable-next-line no-console
+      console.error('notify[squad-reminders] query error', teamId, subRes.error);
+      return { sent: 0, attempted: 0, removed: 0, error: subRes.error.message, teamId };
+    }
+    const subsByAuthUser = new Map<string, PushSubRow[]>();
+    for (const sub of (subRes.data as PushSubRow[] | null) ?? []) {
+      const list = subsByAuthUser.get(sub.user_id) ?? [];
+      list.push(sub);
+      subsByAuthUser.set(sub.user_id, list);
+    }
+
+    const staleSubIds: string[] = [];
+    let sent = 0;
+    await Promise.all(
+      toSend.map(async (c) => {
+        const playerAuthUserIds = authUserIdsByPlayer.get(c.player.id) ?? [];
+        const subs = playerAuthUserIds.flatMap((authUserId) => subsByAuthUser.get(authUserId) ?? []);
+        const firstName = c.player.name.split(' ')[0];
+        const payload = JSON.stringify({
+          title: `Kader ${fmtWeekdayShort(c.game.game_date)} ${fmtTime(c.game.game_time)} Uhr`,
+          body: `${firstName}, bitte zu- oder absagen fürs Spiel gegen ${c.game.opponent}.`,
+          url: '/spiele?kader=1'
+        });
+        const { sent: subSent, staleIds } = await broadcastPush(subs, payload);
+        sent += subSent;
+        staleSubIds.push(...staleIds);
+      })
+    );
+    await cleanupStale(supabase, staleSubIds);
+    return { sent, attempted: toSend.length, removed: staleSubIds.length, teamId };
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error('notify[squad-reminders] unexpected error', teamId, err);
+    return { sent: 0, attempted: 0, removed: 0, error: String(err), teamId };
+  }
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -305,8 +975,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const message = record.message as string | undefined;
       const pushRequested = record.push_requested as boolean | undefined;
       const announcementKind = record.kind as string | undefined;
-      if (!message) {
-        res.status(400).json({ error: 'Kein Announcement-Text im Webhook-Payload.' });
+      const teamId = record.team_id as string | undefined;
+      if (!message || !teamId) {
+        res.status(400).json({ error: 'Kein Announcement-Text/team_id im Webhook-Payload.' });
         return;
       }
       if (!pushRequested && announcementKind !== 'dringend') {
@@ -315,27 +986,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       const authorName = record.author_name as string | undefined;
 
-      const playersRes = await supabase.from('players').select('id').eq('is_active', true);
-      if (playersRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[announcement] query error', playersRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: playersRes.error.message, code: playersRes.error.code });
-        return;
-      }
-      const playerIds = ((playersRes.data as { id: string }[] | null) ?? []).map((p) => p.id);
-      if (playerIds.length === 0) {
-        res.status(200).json({ sent: 0, reason: 'no_active_players' });
-        return;
-      }
-
-      const linkRes = await supabase.from('player_auth_links').select('auth_user_id').in('player_id', playerIds);
-      if (linkRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[announcement] query error', linkRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: linkRes.error.message, code: linkRes.error.code });
-        return;
-      }
-      const authUserIds = ((linkRes.data as { auth_user_id: string }[] | null) ?? []).map((r) => r.auth_user_id);
+      const authUserIds = await getTeamAudienceAuthUserIds(supabase, teamId, { players: true, activeOnly: true });
       if (authUserIds.length === 0) {
         res.status(200).json({ sent: 0, reason: 'no_linked_players' });
         return;
@@ -375,7 +1026,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const { data: game, error: queryError } = await supabase
         .from('games')
-        .select('opponent, game_date, final_score_us, final_score_opponent')
+        .select('opponent, game_date, final_score_us, final_score_opponent, team_id')
         .eq('id', gameId)
         .maybeSingle();
       if (queryError) {
@@ -384,13 +1035,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
         return;
       }
-      if (!game || game.final_score_us === null || game.final_score_opponent === null) {
+      if (!game || game.final_score_us === null || game.final_score_opponent === null || !game.team_id) {
         res.status(200).json({ skipped: 'game_or_score_not_found' });
         return;
       }
 
-      const subsQuery = supabase.from('push_subscriptions').select('id, user_id, endpoint, p256dh, auth_key');
-      const { data: subs, error: loadError } = await (testUserId ? subsQuery.eq('user_id', testUserId) : subsQuery);
+      const authUserIds = testUserId ? [testUserId] : await getTeamBroadcastAuthUserIds(supabase, game.team_id as string);
+      const { data: subs, error: loadError } = await supabase
+        .from('push_subscriptions')
+        .select('id, user_id, endpoint, p256dh, auth_key')
+        .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000']);
       if (loadError) {
         // eslint-disable-next-line no-console
         console.error('notify[quarter-score] load error', loadError);
@@ -420,7 +1074,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
 
       const [gameRes, playerRes] = await Promise.all([
-        supabase.from('games').select('opponent, final_score_us, final_score_opponent').eq('id', gameId).maybeSingle(),
+        supabase.from('games').select('opponent, final_score_us, final_score_opponent, team_id').eq('id', gameId).maybeSingle(),
         supabase.from('players').select('name').eq('id', playerId).maybeSingle()
       ]);
       if (gameRes.error || playerRes.error) {
@@ -432,13 +1086,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       const game = gameRes.data;
       const player = playerRes.data;
-      if (!game || game.final_score_us === null || game.final_score_opponent === null || !player) {
+      if (!game || game.final_score_us === null || game.final_score_opponent === null || !player || !game.team_id) {
         res.status(200).json({ skipped: 'game_or_player_not_found' });
         return;
       }
 
-      const subsQuery = supabase.from('push_subscriptions').select('id, user_id, endpoint, p256dh, auth_key');
-      const { data: subs, error: loadError } = await (testUserId ? subsQuery.eq('user_id', testUserId) : subsQuery);
+      const authUserIds = testUserId ? [testUserId] : await getTeamBroadcastAuthUserIds(supabase, game.team_id as string);
+      const { data: subs, error: loadError } = await supabase
+        .from('push_subscriptions')
+        .select('id, user_id, endpoint, p256dh, auth_key')
+        .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000']);
       if (loadError) {
         // eslint-disable-next-line no-console
         console.error('notify[three-pointer] load error', loadError);
@@ -469,7 +1126,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const { data: game, error: queryError } = await supabase
         .from('games')
-        .select('opponent, game_date, final_score_us, final_score_opponent')
+        .select('opponent, game_date, final_score_us, final_score_opponent, team_id')
         .eq('id', gameId)
         .maybeSingle();
       if (queryError) {
@@ -478,13 +1135,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
         return;
       }
-      if (!game || game.final_score_us === null || game.final_score_opponent === null) {
+      if (!game || game.final_score_us === null || game.final_score_opponent === null || !game.team_id) {
         res.status(200).json({ skipped: 'game_or_score_not_found' });
         return;
       }
 
-      const subsQuery = supabase.from('push_subscriptions').select('id, user_id, endpoint, p256dh, auth_key');
-      const { data: subs, error: loadError } = await (testUserId ? subsQuery.eq('user_id', testUserId) : subsQuery);
+      const authUserIds = testUserId ? [testUserId] : await getTeamBroadcastAuthUserIds(supabase, game.team_id as string);
+      const { data: subs, error: loadError } = await supabase
+        .from('push_subscriptions')
+        .select('id, user_id, endpoint, p256dh, auth_key')
+        .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000']);
       if (loadError) {
         // eslint-disable-next-line no-console
         console.error('notify[game-finished] load error', loadError);
@@ -520,7 +1180,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const { data: game, error: queryError } = await supabase
         .from('games')
-        .select('opponent, final_score_us, final_score_opponent')
+        .select('opponent, final_score_us, final_score_opponent, team_id')
         .eq('id', gameId)
         .maybeSingle();
       if (queryError) {
@@ -529,13 +1189,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
         return;
       }
-      if (!game || game.final_score_us === null || game.final_score_opponent === null) {
+      if (!game || game.final_score_us === null || game.final_score_opponent === null || !game.team_id) {
         res.status(200).json({ skipped: 'game_or_score_not_found' });
         return;
       }
 
-      const subsQuery = supabase.from('push_subscriptions').select('id, user_id, endpoint, p256dh, auth_key');
-      const { data: subs, error: loadError } = await (testUserId ? subsQuery.eq('user_id', testUserId) : subsQuery);
+      const authUserIds = testUserId ? [testUserId] : await getTeamBroadcastAuthUserIds(supabase, game.team_id as string);
+      const { data: subs, error: loadError } = await supabase
+        .from('push_subscriptions')
+        .select('id, user_id, endpoint, p256dh, auth_key')
+        .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000']);
       if (loadError) {
         // eslint-disable-next-line no-console
         console.error('notify[game-started] load error', loadError);
@@ -558,15 +1221,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'training-cancelled': {
       const startDate = record.start_date as string | undefined;
       const endDate = record.end_date as string | undefined;
+      const teamId = record.team_id as string | undefined;
       if (!startDate || !endDate) {
         res.status(400).json({ error: 'Kein start_date/end_date im Webhook-Payload.' });
         return;
       }
+      if (!teamId) {
+        // Der Datenbank-Trigger notify_training_cancelled() schickt team_id erst,
+        // sobald er beim Produktions-Go-Live der Mehr-Mannschafts-Umstellung
+        // entsprechend aktualisiert wurde (siehe README).
+        res.status(200).json({ skipped: 'no_team_id_in_payload' });
+        return;
+      }
       const note = record.note as string | null | undefined;
 
+      const authUserIds = await getTeamBroadcastAuthUserIds(supabase, teamId);
       const { data: subs, error: loadError } = await supabase
         .from('push_subscriptions')
-        .select('id, user_id, endpoint, p256dh, auth_key');
+        .select('id, user_id, endpoint, p256dh, auth_key')
+        .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000']);
       if (loadError) {
         // eslint-disable-next-line no-console
         console.error('notify[training-cancelled] load error', loadError);
@@ -590,14 +1263,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     case 'squad-published': {
       const opponent = record.opponent as string | undefined;
       const gameDate = record.game_date as string | undefined;
+      const gameId = record.game_id as string | undefined;
       if (!opponent || !gameDate) {
         res.status(400).json({ error: 'Kein opponent/game_date im Webhook-Payload.' });
         return;
       }
+      if (!gameId) {
+        // Der Datenbank-Trigger notify_squad_published() schickt game_id erst,
+        // sobald er beim Produktions-Go-Live der Mehr-Mannschafts-Umstellung
+        // entsprechend aktualisiert wurde (siehe README).
+        res.status(200).json({ skipped: 'no_game_id_in_payload' });
+        return;
+      }
+      const teamId = await getTeamIdForGame(supabase, gameId);
+      if (!teamId) {
+        res.status(200).json({ skipped: 'game_not_found' });
+        return;
+      }
 
+      const authUserIds = await getTeamBroadcastAuthUserIds(supabase, teamId);
       const { data: subs, error: loadError } = await supabase
         .from('push_subscriptions')
-        .select('id, user_id, endpoint, p256dh, auth_key');
+        .select('id, user_id, endpoint, p256dh, auth_key')
+        .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000']);
       if (loadError) {
         // eslint-disable-next-line no-console
         console.error('notify[squad-published] load error', loadError);
@@ -626,13 +1314,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return;
       }
 
-      const [gameRes, playerRes, trainersRes, adminPlayersRes] = await Promise.all([
-        supabase.from('games').select('opponent, game_date').eq('id', gameId).maybeSingle(),
-        supabase.from('players').select('name').eq('id', playerId).maybeSingle(),
-        supabase.from('trainers').select('id'),
-        supabase.from('players').select('id').eq('is_admin', true)
+      const [gameRes, playerRes] = await Promise.all([
+        supabase.from('games').select('opponent, game_date, team_id').eq('id', gameId).maybeSingle(),
+        supabase.from('players').select('name').eq('id', playerId).maybeSingle()
       ]);
-      const queryError = gameRes.error ?? playerRes.error ?? trainersRes.error ?? adminPlayersRes.error;
+      const queryError = gameRes.error ?? playerRes.error;
       if (queryError) {
         // eslint-disable-next-line no-console
         console.error('notify[squad-decline] query error', queryError);
@@ -642,13 +1328,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const opponent = gameRes.data?.opponent;
       const gameDate = gameRes.data?.game_date;
+      const teamId = gameRes.data?.team_id as string | undefined;
       const playerName = playerRes.data?.name;
-      if (!opponent || !gameDate || !playerName) {
+      if (!opponent || !gameDate || !playerName || !teamId) {
         res.status(200).json({ skipped: 'game_or_player_not_found' });
         return;
       }
 
-      const trainerIds = ((trainersRes.data as { id: string }[] | null) ?? []).map((t) => t.id);
+      const [trainerAuthUserIds, adminPlayersRes] = await Promise.all([
+        getTeamTrainerAuthUserIds(supabase, teamId),
+        supabase.from('players').select('id').eq('team_id', teamId).eq('is_admin', true)
+      ]);
+      if (adminPlayersRes.error) {
+        // eslint-disable-next-line no-console
+        console.error('notify[squad-decline] query error', adminPlayersRes.error);
+        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: adminPlayersRes.error.message, code: adminPlayersRes.error.code });
+        return;
+      }
+      const trainerIds = trainerAuthUserIds;
       const adminPlayerIds = ((adminPlayersRes.data as { id: string }[] | null) ?? []).map((p) => p.id);
 
       let adminPlayerAuthUserIds: string[] = [];
@@ -760,540 +1457,61 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // Zweite Benachrichtigungsart: Trainings-Erinnerung, per pg_cron.
     case 'training-reminders': {
-      const [remindersFlagRes, trainingsRes, overridesRes, playersRes, absencesFlagRes] = await Promise.all([
-        withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'reminders').maybeSingle()),
-        withRetry(() => supabase.from('trainings').select('*')),
-        withRetry(() => supabase.from('training_overrides').select('*')),
-        withRetry(() => supabase.from('players').select('*').eq('is_active', true)),
-        withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'absences').maybeSingle())
-      ]);
-
-      const queryError = remindersFlagRes.error ?? trainingsRes.error ?? overridesRes.error ?? playersRes.error ?? absencesFlagRes.error;
-      if (queryError) {
+      const { data: teamsRows, error: teamsError } = await withRetry(() => supabase.from('teams').select('id'));
+      if (teamsError) {
         // eslint-disable-next-line no-console
-        console.error('notify[training-reminders] query error', queryError);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
+        console.error('notify[training-reminders] teams query error', teamsError);
+        res.status(500).json({ error: 'Mannschaften konnten nicht geladen werden.', details: teamsError.message, code: teamsError.code });
         return;
       }
-
-      if (!remindersFlagRes.data?.enabled) {
-        res.status(200).json({ skipped: 'reminders_disabled' });
-        return;
-      }
-
-      const now = new Date();
-      const occurrence = nextTrainingOccurrences(
-        (trainingsRes.data as Training[]) ?? [],
-        1,
-        now,
-        (overridesRes.data as TrainingOverride[]) ?? []
-      )[0];
-      if (!occurrence) {
-        res.status(200).json({ skipped: 'no_upcoming_training' });
-        return;
-      }
-
-      const [h, m] = occurrence.training.start_time.split(':').map(Number);
-      const [y, mo, d] = occurrence.date.split('-').map(Number);
-      const startsAt = berlinTimeToUtc(y, mo, d, h, m);
-      if (startsAt <= now) {
-        res.status(200).json({ skipped: 'already_started', date: occurrence.date });
-        return;
-      }
-
-      const offsets = await fetchReminderOffsets(supabase, 'training');
-      const dueTypes = offsets.map((o) => ({ type: o.type, ms: o.minutes * 60_000 })).filter((o) => startsAt.getTime() - o.ms <= now.getTime());
-      if (dueTypes.length === 0) {
-        res.status(200).json({ skipped: 'not_due_yet', date: occurrence.date, startsAt: startsAt.toISOString() });
-        return;
-      }
-
-      const rsvpRes = await withRetry(() =>
-        supabase.from('training_rsvps').select('player_id').eq('training_id', occurrence.training.id).eq('session_date', occurrence.date)
-      );
-      if (rsvpRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[training-reminders] query error', rsvpRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: rsvpRes.error.message, code: rsvpRes.error.code });
-        return;
-      }
-      const respondedIds = new Set(((rsvpRes.data as { player_id: string }[] | null) ?? []).map((r) => r.player_id));
-
-      let absentIds = new Set<string>();
-      if (absencesFlagRes.data?.enabled) {
-        const absenceRes = await withRetry(() =>
-          supabase.from('player_absences').select('player_id').lte('start_date', occurrence.date).gte('end_date', occurrence.date)
-        );
-        if (absenceRes.error) {
-          // eslint-disable-next-line no-console
-          console.error('notify[training-reminders] query error', absenceRes.error);
-          res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: absenceRes.error.message, code: absenceRes.error.code });
-          return;
-        }
-        absentIds = new Set(((absenceRes.data as Pick<PlayerAbsence, 'player_id'>[] | null) ?? []).map((r) => r.player_id));
-      }
-
-      const targetPlayers = ((playersRes.data as Player[]) ?? []).filter((p) => !respondedIds.has(p.id) && !absentIds.has(p.id));
-      if (targetPlayers.length === 0) {
-        res.status(200).json({ sent: 0, attempted: 0, date: occurrence.date, dueTypes: dueTypes.map((t) => t.type) });
-        return;
-      }
-
-      const logRes = await withRetry(() =>
-        supabase
-          .from('training_reminder_log')
-          .select('player_id, reminder_type')
-          .eq('training_id', occurrence.training.id)
-          .eq('session_date', occurrence.date)
-          .in('player_id', targetPlayers.map((p) => p.id))
-      );
-      if (logRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[training-reminders] query error', logRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: logRes.error.message, code: logRes.error.code });
-        return;
-      }
-      const alreadySent = new Set(
-        ((logRes.data as { player_id: string; reminder_type: string }[] | null) ?? []).map((r) => `${r.player_id}:${r.reminder_type}`)
-      );
-
-      const candidates = dueTypes.flatMap((type) =>
-        targetPlayers.filter((p) => !alreadySent.has(`${p.id}:${type.type}`)).map((player) => ({ player, type: type.type }))
-      );
-      if (candidates.length === 0) {
-        res.status(200).json({ sent: 0, attempted: 0, date: occurrence.date, dueTypes: dueTypes.map((t) => t.type) });
-        return;
-      }
-
-      const claimRows = candidates.map(({ player, type }) => ({
-        training_id: occurrence.training.id,
-        session_date: occurrence.date,
-        player_id: player.id,
-        reminder_type: type
-      }));
-      const claimRes = await supabase
-        .from('training_reminder_log')
-        .upsert(claimRows, { onConflict: 'training_id,session_date,player_id,reminder_type', ignoreDuplicates: true })
-        .select('player_id, reminder_type');
-      if (claimRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[training-reminders] query error', claimRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: claimRes.error.message, code: claimRes.error.code });
-        return;
-      }
-      const claimedKeys = new Set(
-        ((claimRes.data as { player_id: string; reminder_type: string }[] | null) ?? []).map((r) => `${r.player_id}:${r.reminder_type}`)
-      );
-      const toSend = candidates.filter(({ player, type }) => claimedKeys.has(`${player.id}:${type}`));
-      if (toSend.length === 0) {
-        res.status(200).json({ sent: 0, attempted: 0, date: occurrence.date, dueTypes: dueTypes.map((t) => t.type) });
-        return;
-      }
-
-      const linkRes = await withRetry(() =>
-        supabase.from('player_auth_links').select('player_id, auth_user_id').in('player_id', targetPlayers.map((p) => p.id))
-      );
-      if (linkRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[training-reminders] query error', linkRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: linkRes.error.message, code: linkRes.error.code });
-        return;
-      }
-      const authUserIdsByPlayer = new Map<string, string[]>();
-      for (const row of (linkRes.data as { player_id: string; auth_user_id: string }[] | null) ?? []) {
-        const list = authUserIdsByPlayer.get(row.player_id) ?? [];
-        list.push(row.auth_user_id);
-        authUserIdsByPlayer.set(row.player_id, list);
-      }
-      const authUserIds = [...authUserIdsByPlayer.values()].flat();
-
-      const subRes = await withRetry(() =>
-        supabase
-          .from('push_subscriptions')
-          .select('id, user_id, endpoint, p256dh, auth_key')
-          .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000'])
-      );
-      if (subRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[training-reminders] query error', subRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: subRes.error.message, code: subRes.error.code });
-        return;
-      }
-      const subsByAuthUser = new Map<string, PushSubRow[]>();
-      for (const sub of (subRes.data as PushSubRow[] | null) ?? []) {
-        const list = subsByAuthUser.get(sub.user_id) ?? [];
-        list.push(sub);
-        subsByAuthUser.set(sub.user_id, list);
-      }
-
-      const staleSubIds: string[] = [];
-      let sent = 0;
-      const title = `Training ${fmtWeekdayShort(occurrence.date)} ${fmtTime(occurrence.training.start_time)} Uhr`;
-      await Promise.all(
-        toSend.map(async ({ player }) => {
-          const playerAuthUserIds = authUserIdsByPlayer.get(player.id) ?? [];
-          const subs = playerAuthUserIds.flatMap((authUserId) => subsByAuthUser.get(authUserId) ?? []);
-          const firstName = player.name.split(' ')[0];
-          const payload = JSON.stringify({ title, body: `${firstName}, bist du dabei?`, url: '/#training' });
-          const { sent: subSent, staleIds } = await broadcastPush(subs, payload);
-          sent += subSent;
-          staleSubIds.push(...staleIds);
-        })
-      );
-      await cleanupStale(supabase, staleSubIds);
-      res.status(200).json({ sent, attempted: toSend.length, removed: staleSubIds.length, date: occurrence.date, dueTypes: dueTypes.map((t) => t.type) });
+      const teamIds = ((teamsRows as { id: string }[] | null) ?? []).map((t) => t.id);
+      const results = await Promise.all(teamIds.map((teamId) => runTrainingRemindersForTeam(supabase, teamId)));
+      res.status(200).json({
+        sent: results.reduce((a, r) => a + r.sent, 0),
+        attempted: results.reduce((a, r) => a + r.attempted, 0),
+        removed: results.reduce((a, r) => a + r.removed, 0),
+        perTeam: results
+      });
       return;
     }
 
     // Kampfgericht-Erinnerung, per pg_cron.
     case 'officiating-reminders': {
-      const [remindersFlagRes, officiatingFlagRes, gamesRes, tasksRes, playersRes] = await Promise.all([
-        withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'reminders').maybeSingle()),
-        withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'officiating').maybeSingle()),
-        withRetry(() => supabase.from('officiating_games').select('*').not('game_time', 'is', null)),
-        withRetry(() => supabase.from('officiating_tasks').select('*').not('assigned_player_id', 'is', null)),
-        withRetry(() => supabase.from('players').select('*').eq('is_active', true))
-      ]);
-      const queryError = remindersFlagRes.error ?? officiatingFlagRes.error ?? gamesRes.error ?? tasksRes.error ?? playersRes.error;
-      if (queryError) {
+      const { data: clubsRows, error: clubsError } = await withRetry(() => supabase.from('clubs').select('id'));
+      if (clubsError) {
         // eslint-disable-next-line no-console
-        console.error('notify[officiating-reminders] query error', queryError);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
+        console.error('notify[officiating-reminders] clubs query error', clubsError);
+        res.status(500).json({ error: 'Vereine konnten nicht geladen werden.', details: clubsError.message, code: clubsError.code });
         return;
       }
-
-      if (!remindersFlagRes.data?.enabled) {
-        res.status(200).json({ skipped: 'reminders_disabled' });
-        return;
-      }
-      // Kampfgericht ist seit Element 23 selbst abschaltbar (Migration
-      // 0072) — ohne das keine Erinnerung mehr verschicken, sonst würde ein
-      // ausgeschaltetes Kampfgericht weiter Pushes auf eine ausgeblendete
-      // Funktion schicken (siehe Rückfrage 2 der Vorlage).
-      if (!officiatingFlagRes.data?.enabled) {
-        res.status(200).json({ skipped: 'officiating_disabled' });
-        return;
-      }
-
-      const offsets = await fetchReminderOffsets(supabase, 'officiating');
-      if (offsets.length === 0) {
-        res.status(200).json({ skipped: 'offsets_disabled' });
-        return;
-      }
-
-      const now = new Date();
-      interface OfficiatingGameRow {
-        id: string;
-        game_date: string;
-        game_time: string | null;
-        opponent_teams: string;
-        opponent: string | null;
-        location: string;
-      }
-      interface OfficiatingTaskRow {
-        id: string;
-        officiating_game_id: string;
-        task_type: OfficiatingTaskType;
-        assigned_player_id: string | null;
-      }
-      const games = (gamesRes.data as OfficiatingGameRow[]) ?? [];
-      const tasks = (tasksRes.data as OfficiatingTaskRow[]) ?? [];
-      const playersById = new Map(((playersRes.data as Player[]) ?? []).map((p) => [p.id, p] as const));
-
-      interface Candidate {
-        task: OfficiatingTaskRow;
-        game: OfficiatingGameRow;
-        type: ReminderSlot;
-        player: Player;
-      }
-      const candidates: Candidate[] = [];
-      for (const game of games) {
-        if (!game.game_time) continue;
-        const [y, mo, d] = game.game_date.split('-').map(Number);
-        const [h, m] = game.game_time.split(':').map(Number);
-        const startsAt = berlinTimeToUtc(y, mo, d, h, m);
-        if (startsAt <= now) continue;
-
-        const gameTasks = tasks.filter((t) => t.officiating_game_id === game.id);
-        for (const task of gameTasks) {
-          const player = task.assigned_player_id ? playersById.get(task.assigned_player_id) : undefined;
-          if (!player) continue;
-          for (const offset of offsets) {
-            if (startsAt.getTime() - offset.minutes * 60_000 <= now.getTime()) {
-              candidates.push({ task, game, type: offset.type, player });
-            }
-          }
-        }
-      }
-      if (candidates.length === 0) {
-        res.status(200).json({ skipped: 'not_due_yet' });
-        return;
-      }
-
-      const logRes = await withRetry(() =>
-        supabase.from('officiating_reminder_log').select('officiating_task_id, reminder_type').in('officiating_task_id', candidates.map((c) => c.task.id))
-      );
-      if (logRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[officiating-reminders] query error', logRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: logRes.error.message, code: logRes.error.code });
-        return;
-      }
-      const alreadySent = new Set(
-        ((logRes.data as { officiating_task_id: string; reminder_type: string }[] | null) ?? []).map((r) => `${r.officiating_task_id}:${r.reminder_type}`)
-      );
-      const stillCandidates = candidates.filter((c) => !alreadySent.has(`${c.task.id}:${c.type}`));
-      if (stillCandidates.length === 0) {
-        res.status(200).json({ sent: 0, attempted: 0 });
-        return;
-      }
-
-      const claimRows = stillCandidates.map((c) => ({ officiating_task_id: c.task.id, reminder_type: c.type }));
-      const claimRes = await supabase
-        .from('officiating_reminder_log')
-        .upsert(claimRows, { onConflict: 'officiating_task_id,reminder_type', ignoreDuplicates: true })
-        .select('officiating_task_id, reminder_type');
-      if (claimRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[officiating-reminders] query error', claimRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: claimRes.error.message, code: claimRes.error.code });
-        return;
-      }
-      const claimedKeys = new Set(
-        ((claimRes.data as { officiating_task_id: string; reminder_type: string }[] | null) ?? []).map((r) => `${r.officiating_task_id}:${r.reminder_type}`)
-      );
-      const toSend = stillCandidates.filter((c) => claimedKeys.has(`${c.task.id}:${c.type}`));
-      if (toSend.length === 0) {
-        res.status(200).json({ sent: 0, attempted: 0 });
-        return;
-      }
-
-      const playerIds = [...new Set(toSend.map((c) => c.player.id))];
-      const linkRes = await withRetry(() => supabase.from('player_auth_links').select('player_id, auth_user_id').in('player_id', playerIds));
-      if (linkRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[officiating-reminders] query error', linkRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: linkRes.error.message, code: linkRes.error.code });
-        return;
-      }
-      const authUserIdsByPlayer = new Map<string, string[]>();
-      for (const row of (linkRes.data as { player_id: string; auth_user_id: string }[] | null) ?? []) {
-        const list = authUserIdsByPlayer.get(row.player_id) ?? [];
-        list.push(row.auth_user_id);
-        authUserIdsByPlayer.set(row.player_id, list);
-      }
-      const authUserIds = [...authUserIdsByPlayer.values()].flat();
-
-      const subRes = await withRetry(() =>
-        supabase
-          .from('push_subscriptions')
-          .select('id, user_id, endpoint, p256dh, auth_key')
-          .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000'])
-      );
-      if (subRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[officiating-reminders] query error', subRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: subRes.error.message, code: subRes.error.code });
-        return;
-      }
-      const subsByAuthUser = new Map<string, PushSubRow[]>();
-      for (const sub of (subRes.data as PushSubRow[] | null) ?? []) {
-        const list = subsByAuthUser.get(sub.user_id) ?? [];
-        list.push(sub);
-        subsByAuthUser.set(sub.user_id, list);
-      }
-
-      const staleSubIds: string[] = [];
-      let sent = 0;
-      await Promise.all(
-        toSend.map(async (c) => {
-          const playerAuthUserIds = authUserIdsByPlayer.get(c.player.id) ?? [];
-          const subs = playerAuthUserIds.flatMap((authUserId) => subsByAuthUser.get(authUserId) ?? []);
-          const firstName = c.player.name.split(' ')[0];
-          const payload = JSON.stringify({
-            title: `Kampfgericht ${fmtWeekdayShort(c.game.game_date)} ${fmtTime(c.game.game_time!)} Uhr`,
-            body: `${firstName}, du bist für "${OFFICIATING_TASK_LABELS[c.task.task_type]}" eingeteilt (${officiatingGameLabel(c.game)}).`,
-            url: '/kampfgericht'
-          });
-          const { sent: subSent, staleIds } = await broadcastPush(subs, payload);
-          sent += subSent;
-          staleSubIds.push(...staleIds);
-        })
-      );
-      await cleanupStale(supabase, staleSubIds);
-      res.status(200).json({ sent, attempted: toSend.length, removed: staleSubIds.length });
+      const clubIds = ((clubsRows as { id: string }[] | null) ?? []).map((c) => c.id);
+      const results = await Promise.all(clubIds.map((clubId) => runOfficiatingRemindersForClub(supabase, clubId)));
+      res.status(200).json({
+        sent: results.reduce((a, r) => a + r.sent, 0),
+        attempted: results.reduce((a, r) => a + r.attempted, 0),
+        removed: results.reduce((a, r) => a + r.removed, 0),
+        perClub: results
+      });
       return;
     }
 
     // Kader-Zu-/Absage-Erinnerung, per pg_cron.
     case 'squad-reminders': {
-      const [remindersFlagRes, gamesRes, squadRes, playersRes] = await Promise.all([
-        withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'reminders').maybeSingle()),
-        withRetry(() => supabase.from('games').select('id, game_date, game_time, opponent, squad_published').eq('squad_published', true)),
-        withRetry(() => supabase.from('game_squad').select('*').eq('is_selected', true).eq('confirmation', 'pending')),
-        withRetry(() => supabase.from('players').select('*').eq('is_active', true))
-      ]);
-      const queryError = remindersFlagRes.error ?? gamesRes.error ?? squadRes.error ?? playersRes.error;
-      if (queryError) {
+      const { data: teamsRows, error: teamsError } = await withRetry(() => supabase.from('teams').select('id'));
+      if (teamsError) {
         // eslint-disable-next-line no-console
-        console.error('notify[squad-reminders] query error', queryError);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
+        console.error('notify[squad-reminders] teams query error', teamsError);
+        res.status(500).json({ error: 'Mannschaften konnten nicht geladen werden.', details: teamsError.message, code: teamsError.code });
         return;
       }
-
-      if (!remindersFlagRes.data?.enabled) {
-        res.status(200).json({ skipped: 'reminders_disabled' });
-        return;
-      }
-
-      const offsets = await fetchReminderOffsets(supabase, 'squad');
-      if (offsets.length === 0) {
-        res.status(200).json({ skipped: 'offsets_disabled' });
-        return;
-      }
-
-      const now = new Date();
-      interface GameRow {
-        id: string;
-        game_date: string;
-        game_time: string;
-        opponent: string;
-        squad_published: boolean;
-      }
-      interface GameSquadRow {
-        game_id: string;
-        player_id: string;
-        is_selected: boolean;
-        confirmation: string;
-      }
-      const games = (gamesRes.data as GameRow[]) ?? [];
-      const pendingSquadRows = (squadRes.data as GameSquadRow[]) ?? [];
-      const playersById = new Map(((playersRes.data as Player[]) ?? []).map((p) => [p.id, p] as const));
-
-      interface Candidate {
-        game: GameRow;
-        type: ReminderSlot;
-        player: Player;
-      }
-      const candidates: Candidate[] = [];
-      for (const game of games) {
-        const [y, mo, d] = game.game_date.split('-').map(Number);
-        const [h, m] = game.game_time.split(':').map(Number);
-        const startsAt = berlinTimeToUtc(y, mo, d, h, m);
-        if (startsAt <= now) continue;
-
-        const pendingForGame = pendingSquadRows.filter((s) => s.game_id === game.id);
-        for (const squadRow of pendingForGame) {
-          const player = playersById.get(squadRow.player_id);
-          if (!player) continue;
-          for (const offset of offsets) {
-            if (startsAt.getTime() - offset.minutes * 60_000 <= now.getTime()) {
-              candidates.push({ game, type: offset.type, player });
-            }
-          }
-        }
-      }
-      if (candidates.length === 0) {
-        res.status(200).json({ skipped: 'not_due_yet' });
-        return;
-      }
-
-      const logRes = await withRetry(() =>
-        supabase.from('squad_reminder_log').select('game_id, player_id, reminder_type').in('game_id', candidates.map((c) => c.game.id))
-      );
-      if (logRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[squad-reminders] query error', logRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: logRes.error.message, code: logRes.error.code });
-        return;
-      }
-      const alreadySent = new Set(
-        ((logRes.data as { game_id: string; player_id: string; reminder_type: string }[] | null) ?? []).map(
-          (r) => `${r.game_id}:${r.player_id}:${r.reminder_type}`
-        )
-      );
-      const stillCandidates = candidates.filter((c) => !alreadySent.has(`${c.game.id}:${c.player.id}:${c.type}`));
-      if (stillCandidates.length === 0) {
-        res.status(200).json({ sent: 0, attempted: 0 });
-        return;
-      }
-
-      const claimRows = stillCandidates.map((c) => ({ game_id: c.game.id, player_id: c.player.id, reminder_type: c.type }));
-      const claimRes = await supabase
-        .from('squad_reminder_log')
-        .upsert(claimRows, { onConflict: 'game_id,player_id,reminder_type', ignoreDuplicates: true })
-        .select('game_id, player_id, reminder_type');
-      if (claimRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[squad-reminders] query error', claimRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: claimRes.error.message, code: claimRes.error.code });
-        return;
-      }
-      const claimedKeys = new Set(
-        ((claimRes.data as { game_id: string; player_id: string; reminder_type: string }[] | null) ?? []).map(
-          (r) => `${r.game_id}:${r.player_id}:${r.reminder_type}`
-        )
-      );
-      const toSend = stillCandidates.filter((c) => claimedKeys.has(`${c.game.id}:${c.player.id}:${c.type}`));
-      if (toSend.length === 0) {
-        res.status(200).json({ sent: 0, attempted: 0 });
-        return;
-      }
-
-      const playerIds = [...new Set(toSend.map((c) => c.player.id))];
-      const linkRes = await withRetry(() => supabase.from('player_auth_links').select('player_id, auth_user_id').in('player_id', playerIds));
-      if (linkRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[squad-reminders] query error', linkRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: linkRes.error.message, code: linkRes.error.code });
-        return;
-      }
-      const authUserIdsByPlayer = new Map<string, string[]>();
-      for (const row of (linkRes.data as { player_id: string; auth_user_id: string }[] | null) ?? []) {
-        const list = authUserIdsByPlayer.get(row.player_id) ?? [];
-        list.push(row.auth_user_id);
-        authUserIdsByPlayer.set(row.player_id, list);
-      }
-      const authUserIds = [...authUserIdsByPlayer.values()].flat();
-
-      const subRes = await withRetry(() =>
-        supabase
-          .from('push_subscriptions')
-          .select('id, user_id, endpoint, p256dh, auth_key')
-          .in('user_id', authUserIds.length > 0 ? authUserIds : ['00000000-0000-0000-0000-000000000000'])
-      );
-      if (subRes.error) {
-        // eslint-disable-next-line no-console
-        console.error('notify[squad-reminders] query error', subRes.error);
-        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: subRes.error.message, code: subRes.error.code });
-        return;
-      }
-      const subsByAuthUser = new Map<string, PushSubRow[]>();
-      for (const sub of (subRes.data as PushSubRow[] | null) ?? []) {
-        const list = subsByAuthUser.get(sub.user_id) ?? [];
-        list.push(sub);
-        subsByAuthUser.set(sub.user_id, list);
-      }
-
-      const staleSubIds: string[] = [];
-      let sent = 0;
-      await Promise.all(
-        toSend.map(async (c) => {
-          const playerAuthUserIds = authUserIdsByPlayer.get(c.player.id) ?? [];
-          const subs = playerAuthUserIds.flatMap((authUserId) => subsByAuthUser.get(authUserId) ?? []);
-          const firstName = c.player.name.split(' ')[0];
-          const payload = JSON.stringify({
-            title: `Kader ${fmtWeekdayShort(c.game.game_date)} ${fmtTime(c.game.game_time)} Uhr`,
-            body: `${firstName}, bitte zu- oder absagen fürs Spiel gegen ${c.game.opponent}.`,
-            url: '/spiele?kader=1'
-          });
-          const { sent: subSent, staleIds } = await broadcastPush(subs, payload);
-          sent += subSent;
-          staleSubIds.push(...staleIds);
-        })
-      );
-      await cleanupStale(supabase, staleSubIds);
-      res.status(200).json({ sent, attempted: toSend.length, removed: staleSubIds.length });
+      const teamIds = ((teamsRows as { id: string }[] | null) ?? []).map((t) => t.id);
+      const results = await Promise.all(teamIds.map((teamId) => runSquadRemindersForTeam(supabase, teamId)));
+      res.status(200).json({
+        sent: results.reduce((a, r) => a + r.sent, 0),
+        attempted: results.reduce((a, r) => a + r.attempted, 0),
+        removed: results.reduce((a, r) => a + r.removed, 0),
+        perTeam: results
+      });
       return;
     }
 
@@ -1310,20 +1528,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return;
       }
 
-      const [flagRes, offerRes, playerRes] = await Promise.all([
-        withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'carpool').maybeSingle()),
+      const [offerRes, playerRes] = await Promise.all([
         withRetry(() => supabase.from('carpool_offers').select('driver_player_id, game_id').eq('id', offerId).maybeSingle()),
         withRetry(() => supabase.from('players').select('name').eq('id', playerId).maybeSingle())
       ]);
-      const queryError = flagRes.error ?? offerRes.error ?? playerRes.error;
+      const queryError = offerRes.error ?? playerRes.error;
       if (queryError) {
         // eslint-disable-next-line no-console
         console.error('notify[carpool-joined] query error', queryError);
         res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
-        return;
-      }
-      if (!flagRes.data?.enabled) {
-        res.status(200).json({ skipped: 'carpool_disabled' });
         return;
       }
 
@@ -1335,7 +1548,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return;
       }
 
-      const gameRes = await withRetry(() => supabase.from('games').select('opponent, game_date').eq('id', gameId).maybeSingle());
+      const gameRes = await withRetry(() => supabase.from('games').select('opponent, game_date, team_id').eq('id', gameId).maybeSingle());
       if (gameRes.error) {
         // eslint-disable-next-line no-console
         console.error('notify[carpool-joined] query error', gameRes.error);
@@ -1344,8 +1557,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       const opponent = gameRes.data?.opponent;
       const gameDate = gameRes.data?.game_date;
-      if (!opponent || !gameDate) {
+      const teamId = gameRes.data?.team_id as string | undefined;
+      if (!opponent || !gameDate || !teamId) {
         res.status(200).json({ skipped: 'game_not_found' });
+        return;
+      }
+
+      const { data: flagData, error: flagError } = await withRetry(() =>
+        supabase.from('feature_flags').select('enabled').eq('key', 'carpool').eq('team_id', teamId).maybeSingle()
+      );
+      if (flagError) {
+        // eslint-disable-next-line no-console
+        console.error('notify[carpool-joined] query error', flagError);
+        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: flagError.message, code: flagError.code });
+        return;
+      }
+      if (!flagData?.enabled) {
+        res.status(200).json({ skipped: 'carpool_disabled' });
         return;
       }
 
@@ -1407,20 +1635,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return;
       }
 
-      const [flagRes, offerRes, playerRes] = await Promise.all([
-        withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'carpool').maybeSingle()),
+      const [offerRes, playerRes] = await Promise.all([
         withRetry(() => supabase.from('carpool_offers').select('driver_player_id, game_id').eq('id', offerId).maybeSingle()),
         withRetry(() => supabase.from('players').select('name').eq('id', playerId).maybeSingle())
       ]);
-      const queryError = flagRes.error ?? offerRes.error ?? playerRes.error;
+      const queryError = offerRes.error ?? playerRes.error;
       if (queryError) {
         // eslint-disable-next-line no-console
         console.error('notify[carpool-left] query error', queryError);
         res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
-        return;
-      }
-      if (!flagRes.data?.enabled) {
-        res.status(200).json({ skipped: 'carpool_disabled' });
         return;
       }
 
@@ -1432,7 +1655,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return;
       }
 
-      const gameRes = await withRetry(() => supabase.from('games').select('opponent, game_date').eq('id', gameId).maybeSingle());
+      const gameRes = await withRetry(() => supabase.from('games').select('opponent, game_date, team_id').eq('id', gameId).maybeSingle());
       if (gameRes.error) {
         // eslint-disable-next-line no-console
         console.error('notify[carpool-left] query error', gameRes.error);
@@ -1441,8 +1664,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       const opponent = gameRes.data?.opponent;
       const gameDate = gameRes.data?.game_date;
-      if (!opponent || !gameDate) {
+      const teamId = gameRes.data?.team_id as string | undefined;
+      if (!opponent || !gameDate || !teamId) {
         res.status(200).json({ skipped: 'game_not_found' });
+        return;
+      }
+
+      const { data: flagData, error: flagError } = await withRetry(() =>
+        supabase.from('feature_flags').select('enabled').eq('key', 'carpool').eq('team_id', teamId).maybeSingle()
+      );
+      if (flagError) {
+        // eslint-disable-next-line no-console
+        console.error('notify[carpool-left] query error', flagError);
+        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: flagError.message, code: flagError.code });
+        return;
+      }
+      if (!flagData?.enabled) {
+        res.status(200).json({ skipped: 'carpool_disabled' });
         return;
       }
 
@@ -1500,28 +1738,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return;
       }
 
-      const [flagRes, gameRes, driverRes] = await Promise.all([
-        withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'carpool').maybeSingle()),
-        withRetry(() => supabase.from('games').select('opponent, game_date').eq('id', gameId).maybeSingle()),
+      const [gameRes, driverRes] = await Promise.all([
+        withRetry(() => supabase.from('games').select('opponent, game_date, team_id').eq('id', gameId).maybeSingle()),
         withRetry(() => supabase.from('players').select('name').eq('id', driverPlayerId).maybeSingle())
       ]);
-      const queryError = flagRes.error ?? gameRes.error ?? driverRes.error;
+      const queryError = gameRes.error ?? driverRes.error;
       if (queryError) {
         // eslint-disable-next-line no-console
         console.error('notify[carpool-offer-deleted] query error', queryError);
         res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
         return;
       }
-      if (!flagRes.data?.enabled) {
-        res.status(200).json({ skipped: 'carpool_disabled' });
-        return;
-      }
 
       const opponent = gameRes.data?.opponent;
       const gameDate = gameRes.data?.game_date;
+      const teamId = gameRes.data?.team_id as string | undefined;
       const driverName = driverRes.data?.name;
-      if (!opponent || !gameDate || !driverName) {
+      if (!opponent || !gameDate || !driverName || !teamId) {
         res.status(200).json({ skipped: 'game_or_driver_not_found' });
+        return;
+      }
+
+      const { data: flagData, error: flagError } = await withRetry(() =>
+        supabase.from('feature_flags').select('enabled').eq('key', 'carpool').eq('team_id', teamId).maybeSingle()
+      );
+      if (flagError) {
+        // eslint-disable-next-line no-console
+        console.error('notify[carpool-offer-deleted] query error', flagError);
+        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: flagError.message, code: flagError.code });
+        return;
+      }
+      if (!flagData?.enabled) {
+        res.status(200).json({ skipped: 'carpool_disabled' });
         return;
       }
 
@@ -1584,30 +1832,40 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return;
       }
 
-      const [flagRes, gameRes, driverRes, seekersRes] = await Promise.all([
-        withRetry(() => supabase.from('feature_flags').select('enabled').eq('key', 'carpool').maybeSingle()),
-        withRetry(() => supabase.from('games').select('opponent, game_date').eq('id', gameId).maybeSingle()),
+      const [gameRes, driverRes, seekersRes] = await Promise.all([
+        withRetry(() => supabase.from('games').select('opponent, game_date, team_id').eq('id', gameId).maybeSingle()),
         withRetry(() => supabase.from('players').select('name').eq('id', driverPlayerId).maybeSingle()),
         withRetry(() => supabase.from('carpool_seekers').select('player_id').eq('game_id', gameId))
       ]);
-      const queryError = flagRes.error ?? gameRes.error ?? driverRes.error ?? seekersRes.error;
+      const queryError = gameRes.error ?? driverRes.error ?? seekersRes.error;
       if (queryError) {
         // eslint-disable-next-line no-console
         console.error('notify[carpool-seeker-match] query error', queryError);
         res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
         return;
       }
-      if (!flagRes.data?.enabled) {
-        res.status(200).json({ skipped: 'carpool_disabled' });
-        return;
-      }
 
       const opponent = gameRes.data?.opponent;
       const gameDate = gameRes.data?.game_date;
+      const teamId = gameRes.data?.team_id as string | undefined;
       const driverName = driverRes.data?.name;
       const seekerPlayerIds = ((seekersRes.data as { player_id: string }[] | null) ?? []).map((r) => r.player_id);
-      if (!opponent || !gameDate || !driverName || seekerPlayerIds.length === 0) {
+      if (!opponent || !gameDate || !driverName || !teamId || seekerPlayerIds.length === 0) {
         res.status(200).json({ skipped: 'game_driver_or_seekers_not_found' });
+        return;
+      }
+
+      const { data: flagData, error: flagError } = await withRetry(() =>
+        supabase.from('feature_flags').select('enabled').eq('key', 'carpool').eq('team_id', teamId).maybeSingle()
+      );
+      if (flagError) {
+        // eslint-disable-next-line no-console
+        console.error('notify[carpool-seeker-match] query error', flagError);
+        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: flagError.message, code: flagError.code });
+        return;
+      }
+      if (!flagData?.enabled) {
+        res.status(200).json({ skipped: 'carpool_disabled' });
         return;
       }
 

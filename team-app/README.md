@@ -323,6 +323,19 @@ Datenbank-Trigger (INSERT/UPDATE) ruft eine eigene, in sich geschlossene Vercel-
 Benachrichtigungen, "Kader-Absage" nur an **Trainer**. Setup zusätzlich zu den Schritten oben
 (dieselben Vercel-Env-Vars, kein neues Secret nötig):
 
+> **Mehr-Mannschafts-Umstellung (muss beim nächsten Produktions-Go-Live mit
+> übernommen werden):** `api/notify.ts` muss seit der Mandantenfähigkeit wissen,
+> zu welcher Mannschaft eine Benachrichtigung gehört, um sie nicht mehr an ALLE
+> Mannschaften im System zu schicken. Bei `notify_training_cancelled()` und
+> `notify_squad_published()` reicht das bisherige Payload dafür nicht (kein
+> `team_id`/`game_id` enthalten) — die beiden Trigger-Funktionen unten sind
+> deshalb gegenüber dem bisherigen Produktionsstand um je ein Feld ergänzt
+> (`'team_id', new.team_id` bzw. `'game_id', new.id`). Alle anderen
+> Trigger-Funktionen in diesem Abschnitt und weiter unten (quarter-score,
+> three-pointer, game-finished, game-started, squad-decline, squad-nomination)
+> senden bereits `game_id`/`player_id` und brauchen keine Änderung — `api/notify.ts`
+> löst `team_id` dort selbst über das jeweilige Spiel auf.
+
 ```sql
 -- Training abgesagt (einzelner Tag oder ganze Ferienzeit im Modus "Fällt aus")
 create or replace function public.notify_training_cancelled()
@@ -336,7 +349,7 @@ begin
     perform net.http_post(
       url := 'https://<deine-vercel-domain>/api/send-training-cancelled',
       headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', '<PUSH_WEBHOOK_SECRET-Wert>'),
-      body := jsonb_build_object('record', jsonb_build_object('start_date', new.start_date, 'end_date', new.end_date, 'note', new.note))
+      body := jsonb_build_object('record', jsonb_build_object('start_date', new.start_date, 'end_date', new.end_date, 'note', new.note, 'team_id', new.team_id))
     );
   end if;
   return new;
@@ -359,7 +372,7 @@ begin
     perform net.http_post(
       url := 'https://<deine-vercel-domain>/api/send-squad-published',
       headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', '<PUSH_WEBHOOK_SECRET-Wert>'),
-      body := jsonb_build_object('record', jsonb_build_object('opponent', new.opponent, 'game_date', new.game_date))
+      body := jsonb_build_object('record', jsonb_build_object('opponent', new.opponent, 'game_date', new.game_date, 'game_id', new.id))
     );
   end if;
   return new;
