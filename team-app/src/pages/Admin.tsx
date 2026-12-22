@@ -42,29 +42,32 @@ const FEATURE_TAB_FLAG: Record<(typeof FEATURE_TABS)[number]['id'], keyof Return
 
 export function Admin() {
   const { flags } = useFeatureFlags();
-  const { trainer, isClubAdmin } = useAuth();
+  const { trainer, player, isClubAdmin } = useAuth();
   // Ein reiner Vereins-Admin ohne eigene Mannschaft (team_id null — z. B. ein
   // Abteilungsleiter) hat keinen Team-Kontext, den CORE_TABS/FEATURE_TABS
   // voraussetzen (Spieler, Spiele, Training, …) — für den gibt es nur den
   // "Verein"-Reiter. Ein Vereins-Admin mit eigener Mannschaft (der Normalfall,
   // z. B. Marc bei Herren) sieht zusätzlich zu allen gewohnten Reitern den
-  // neuen "Verein"-Reiter.
-  const hasOwnTeam = !!trainer?.team_id;
+  // neuen "Verein"-Reiter. Ein spielender Co-Trainer (is_admin auf der
+  // players-Zeile statt auf trainers) hat seinen Team-Kontext über `player`,
+  // nicht über `trainer` — beide Fälle zählen für "eigene Mannschaft".
+  const hasOwnTeam = !!(trainer?.team_id ?? player?.team_id);
   const tabs = [
     ...(hasOwnTeam ? CORE_TABS : []),
     ...(hasOwnTeam ? FEATURE_TABS.filter((t) => flags[FEATURE_TAB_FLAG[t.id]]) : []),
     ...(hasOwnTeam ? [{ id: 'features', label: 'Funktionen' } as const] : []),
     ...(isClubAdmin ? [{ id: 'verein', label: 'Verein' } as const] : [])
   ];
-  const [tab, setTab] = useState<TabId>(hasOwnTeam ? 'players' : 'verein');
+  const defaultTab: TabId = hasOwnTeam ? 'players' : isClubAdmin ? 'verein' : 'players';
+  const [tab, setTab] = useState<TabId>(defaultTab);
 
   useScrollResetOnChange(tab);
 
   // Falls der gerade aktive Reiter durch einen deaktivierten Flag verschwindet
   // (z. B. Trainer schaltet "Meldungen" aus, während er dort ist).
   useEffect(() => {
-    if (!tabs.some((t) => t.id === tab)) setTab(hasOwnTeam ? 'players' : 'verein');
-  }, [tabs, tab, hasOwnTeam]);
+    if (!tabs.some((t) => t.id === tab)) setTab(defaultTab);
+  }, [tabs, tab, defaultTab]);
 
   return (
     <div className="space-y-4">
@@ -100,7 +103,7 @@ export function Admin() {
       {tab === 'viewers' && <ViewersAdmin />}
       {tab === 'announcements' && <AnnouncementsAdmin />}
       {tab === 'features' && <FeatureFlagsAdmin />}
-      {tab === 'verein' && <ClubAdmin />}
+      {tab === 'verein' && isClubAdmin && <ClubAdmin />}
     </div>
   );
 }

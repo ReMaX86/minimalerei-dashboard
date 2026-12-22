@@ -199,6 +199,7 @@ export const OFFICIATING_TASK_LABELS: Record<OfficiatingTaskType, string> = {
 export interface Player {
   id: string;
   name: string;
+  team_id: string;
   auth_user_id: string | null;
   is_active: boolean;
   is_admin: boolean;
