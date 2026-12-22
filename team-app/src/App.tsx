@@ -9,6 +9,7 @@ import { BottomNav } from './components/BottomNav';
 import { Header } from './components/Header';
 import { Onboarding } from './pages/Onboarding';
 import { ResetPassword } from './pages/ResetPassword';
+import { ForcePasswordChange } from './pages/ForcePasswordChange';
 import { Dashboard } from './pages/Dashboard';
 import { Trikots } from './pages/Trikots';
 import { Kampfgericht } from './pages/Kampfgericht';
@@ -36,7 +37,7 @@ function Shell({ title, hideHeader, children }: { title: string; hideHeader?: bo
 const SPLASH_SESSION_KEY = 'tipoff:splash-shown';
 
 export default function App() {
-  const { role, isAdmin, passwordRecovery } = useAuth();
+  const { role, isAdmin, trainer, passwordRecovery } = useAuth();
   const { flags, loading: flagsLoading } = useFeatureFlags();
   const location = useLocation();
 
@@ -86,6 +87,10 @@ export default function App() {
   function renderBody(): ReactNode {
     if (location.pathname === '/reset-password' || passwordRecovery) {
       return <ResetPassword />;
+    }
+
+    if (role === 'trainer' && trainer?.must_change_password) {
+      return <ForcePasswordChange />;
     }
 
     if (role === 'loading') {

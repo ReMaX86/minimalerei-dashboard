@@ -106,7 +106,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     email: email.trim(),
     club_id: team.club_id,
     team_id: team.id,
-    is_club_admin: false
+    is_club_admin: false,
+    must_change_password: true
   });
   if (insertError) {
     // Ohne diese Zeile wäre der Auth-User verwaist (kann sich anmelden, hat

@@ -1,0 +1,12 @@
+-- Erzwungener Passwortwechsel beim ersten Login eines neu angelegten
+-- Trainers: der Vereins-Admin vergibt beim Anlegen (api/admin-create-
+-- trainer.ts) ein Passwort, das er selbst kennt — das soll der neue Trainer
+-- vor der ersten Nutzung durch ein eigenes ersetzen müssen.
+--
+-- Default false, damit bereits bestehende Trainer-Logins beim Deploy dieser
+-- Migration NICHT plötzlich zum Passwortwechsel gezwungen werden — nur
+-- admin-create-trainer.ts setzt das Flag beim Anlegen explizit auf true.
+-- "trainers update self" (Migration 0082) erlaubt dem Trainer bereits das
+-- Setzen eigener Spalten auf seine eigene Zeile, eine neue Policy ist dafür
+-- nicht nötig.
+alter table public.trainers add column must_change_password boolean not null default false;

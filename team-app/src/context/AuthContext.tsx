@@ -39,6 +39,7 @@ interface AuthState {
   redeemCode: (code: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshPlayer: () => Promise<void>;
+  refreshTrainer: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -114,7 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: trainerRow } = await supabase
       .from('trainers')
-      .select('id, name, email, club_id, team_id, is_club_admin')
+      .select('id, name, email, club_id, team_id, is_club_admin, must_change_password')
       .eq('id', session.user.id)
       .maybeSingle();
 
@@ -257,6 +258,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (data) setPlayer(data as Player);
   }, [player]);
 
+  const refreshTrainer = useCallback(async () => {
+    if (!trainer) return;
+    const { data } = await supabase
+      .from('trainers')
+      .select('id, name, email, club_id, team_id, is_club_admin, must_change_password')
+      .eq('id', trainer.id)
+      .maybeSingle();
+    if (data) setTrainer(data as Trainer);
+  }, [trainer]);
+
   // A player can be flagged as an admin (e.g. a playing coach) — they keep
   // the normal player role/home screen, but get trainer-only permissions too.
   const isAdmin = role === 'trainer' || (role === 'player' && !!player?.is_admin);
@@ -279,7 +290,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginTrainer,
       redeemCode,
       logout,
-      refreshPlayer
+      refreshPlayer,
+      refreshTrainer
     }),
     [
       role,
@@ -297,7 +309,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginTrainer,
       redeemCode,
       logout,
-      refreshPlayer
+      refreshPlayer,
+      refreshTrainer
     ]
   );
 

@@ -225,6 +225,7 @@ export interface Trainer {
   club_id: string;
   team_id: string | null;
   is_club_admin: boolean;
+  must_change_password: boolean;
 }
 
 export interface Team {
