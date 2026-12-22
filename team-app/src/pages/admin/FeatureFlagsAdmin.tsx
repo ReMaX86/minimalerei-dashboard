@@ -737,6 +737,7 @@ export function FeatureFlagsAdmin() {
   }
 
   async function syncNow() {
+    if (!activeTeamId) return;
     setLigaSyncing(true);
     setLigaMessage(null);
     try {
@@ -745,7 +746,11 @@ export function FeatureFlagsAdmin() {
       } = await supabase.auth.getSession();
       const response = await fetch('/api/sync-league-standings', {
         method: 'POST',
-        headers: session ? { Authorization: `Bearer ${session.access_token}` } : {}
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session ? { Authorization: `Bearer ${session.access_token}` } : {})
+        },
+        body: JSON.stringify({ teamId: activeTeamId })
       });
       const body = await response.json();
       if (!response.ok) {
