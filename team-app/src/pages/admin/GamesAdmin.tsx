@@ -11,13 +11,19 @@ import { Switch } from '../../components/Switch';
 import { DateField, TimeField } from '../../components/DateTimeField';
 import { IconChevronRight, IconChevronDown } from '../../components/NavIcons';
 import { dayOfMonth, fmtTime, monthShort, weekdayBadge, hasKickedOff } from '../../lib/format';
+import { parseDbbSchedule, type ParsedDbbGame } from '../../lib/dbbIcsImport';
 import { benoetigterSatz, gameResult, meetingPoints, type Game, type TrikotSetId } from '../../types/database';
 
 // Element 17 "Admin · Spiele": vier gleich aussehende Knöpfe pro Spielkarte
 // werden zu einer Zeile pro Spiel + einer eigenen Detailseite mit allen
 // Aktionen. An der Logik (Anlegen/Bearbeiten/Tracking/Endstand/Löschen)
 // ändert sich nichts — nur Darstellung und Navigation.
-type View = 'list' | 'detail' | 'edit' | 'score';
+type View = 'list' | 'detail' | 'edit' | 'score' | 'import';
+
+interface ImportRow extends ParsedDbbGame {
+  selected: boolean;
+  duplicate: boolean;
+}
 
 const EMPTY_FORM = {
   game_date: '',
@@ -353,6 +359,10 @@ export function GamesAdmin() {
   const [scoreForm, setScoreForm] = useState({ us: '', opponent: '' });
   const [savingScore, setSavingScore] = useState(false);
 
+  const [importRows, setImportRows] = useState<ImportRow[] | null>(null);
+  const [importFileError, setImportFileError] = useState<string | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+
   const load = useCallback(async () => {
     if (!activeTeamId) return;
     setError(null);
@@ -462,6 +472,66 @@ export function GamesAdmin() {
       await load();
     } catch {
       setActionError('Löschen fehlgeschlagen.');
+    }
+  }
+
+  function openImport() {
+    setActionError(null);
+    setImportFileError(null);
+    setImportRows(null);
+    setView('import');
+  }
+
+  async function handleIcsFile(file: File) {
+    setImportFileError(null);
+    setImportRows(null);
+    try {
+      const text = await file.text();
+      const parsed = parseDbbSchedule(text);
+      if (parsed.length === 0) {
+        setImportFileError('In der Datei wurden keine Spiele gefunden (nur Spielfrei-Termine oder falsches Format?).');
+        return;
+      }
+      const existingDates = new Set((games ?? []).map((g) => g.game_date));
+      setImportRows(parsed.map((g) => ({ ...g, duplicate: existingDates.has(g.gameDate), selected: !existingDates.has(g.gameDate) })));
+    } catch {
+      setImportFileError('Datei konnte nicht gelesen werden. Ist es die .ics-Datei vom DBB-Export?');
+    }
+  }
+
+  function toggleImportRow(index: number) {
+    setImportRows((rows) => rows?.map((r, i) => (i === index ? { ...r, selected: !r.selected } : r)) ?? null);
+  }
+
+  async function importSelected() {
+    if (!importRows || !activeTeamId) return;
+    const toImport = importRows.filter((r) => r.selected);
+    if (toImport.length === 0) return;
+    setImportBusy(true);
+    setActionError(null);
+    try {
+      const { error: insertError } = await supabase.from('games').insert(
+        toImport.map((r) => ({
+          team_id: activeTeamId,
+          game_date: r.gameDate,
+          game_time: r.gameTime,
+          opponent: r.opponent,
+          is_home: r.isHome,
+          location: r.location,
+          trikot_override: null,
+          meeting_time_hall: null,
+          meeting_time_carpool: r.isHome ? null : null,
+          meeting_point_carpool: r.isHome ? null : null
+        }))
+      );
+      if (insertError) throw insertError;
+      await load();
+      setImportRows(null);
+      setView('list');
+    } catch {
+      setActionError('Import fehlgeschlagen.');
+    } finally {
+      setImportBusy(false);
     }
   }
 
@@ -803,6 +873,99 @@ export function GamesAdmin() {
     );
   }
 
+  // ============ IMPORT (DBB-Spielplan als .ics) ============
+  if (view === 'import') {
+    const selectedCount = importRows?.filter((r) => r.selected).length ?? 0;
+    return (
+      <div className="flex flex-col gap-3.5">
+        {actionError && <ErrorNote message={actionError} />}
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setView('list')}
+            aria-label="Zurück"
+            className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-to-md border border-to-border bg-to-surface text-to-text2"
+          >
+            <BackIcon />
+          </button>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="to-display-sm text-to-text">Spielplan importieren</span>
+            <span className="to-data truncate text-[10px] tracking-[0.1em] text-to-text3">ICALENDER-EXPORT VOM DBB</span>
+          </div>
+        </div>
+
+        {!importRows && (
+          <div className="flex flex-col gap-2.5">
+            <p className="text-[12px] leading-relaxed text-to-text2">
+              Auf basketball-bund.net bei der eigenen Mannschaft auf „iCalender" tippen und die heruntergeladene .ics-Datei hier
+              auswählen. Vor dem Speichern gibt es eine Vorschau — nichts wird automatisch eingetragen.
+            </p>
+            <label className="flex h-12 cursor-pointer items-center justify-center rounded-to-pill border border-to-line text-[14px] font-semibold text-to-text2">
+              .ics-Datei auswählen
+              <input
+                type="file"
+                accept=".ics,text/calendar"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleIcsFile(file);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            {importFileError && <ErrorNote message={importFileError} />}
+          </div>
+        )}
+
+        {importRows && (
+          <>
+            <p className="text-[12px] leading-relaxed text-to-text2">
+              {importRows.length} Spiele gefunden. Bereits vorhandene Termine (gleiches Datum) sind vorsorglich abgewählt.
+            </p>
+            <div className="rounded-to-xl border border-to-border bg-to-surface">
+              {importRows.map((row, i) => (
+                <label
+                  key={`${row.gameDate}-${row.spNr ?? i}`}
+                  className="flex min-h-[66px] items-center gap-3 border-t border-to-surface2 px-4 py-3 text-left first:border-t-0"
+                >
+                  <input type="checkbox" checked={row.selected} onChange={() => toggleImportRow(i)} className="h-[18px] w-[18px] shrink-0" />
+                  <DateBlock iso={row.gameDate} />
+                  <div className="flex min-w-0 flex-1 flex-col gap-[5px]">
+                    <div className="flex min-w-0 items-center gap-[7px]">
+                      <span className="truncate text-sm font-semibold -tracking-[0.01em] text-to-text">{row.opponent}</span>
+                      <HaBadge isHome={row.isHome} />
+                    </div>
+                    <span className="truncate text-[11px] text-to-text3">
+                      {fmtTime(row.gameTime)} Uhr{row.location ? ` · ${row.location}` : ''}
+                    </span>
+                    {row.duplicate && <Chip tone="warn">DATUM EXISTIERT SCHON</Chip>}
+                  </div>
+                </label>
+              ))}
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={importBusy || selectedCount === 0}
+                onClick={importSelected}
+                className="flex h-12 flex-1 items-center justify-center rounded-to-pill bg-to-accent text-[15px] font-semibold text-to-onAccent disabled:opacity-60"
+              >
+                {selectedCount} Spiele importieren
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportRows(null)}
+                className="flex h-12 shrink-0 items-center justify-center rounded-to-pill border border-to-line px-6 text-[15px] text-to-text2"
+              >
+                Andere Datei
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+
   // ============ SPIELPLAN ============
   return (
     <div className="flex flex-col gap-3.5">
@@ -811,16 +974,25 @@ export function GamesAdmin() {
       <SectionHead
         title="Kommende Spiele"
         action={
-          <button
-            type="button"
-            onClick={() => openEdit(null)}
-            className="flex h-[34px] shrink-0 items-center gap-1.5 rounded-to-pill bg-to-accent px-3.5 text-[13px] font-semibold text-to-onAccent"
-          >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            Neu
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={openImport}
+              className="flex h-[34px] shrink-0 items-center gap-1.5 rounded-to-pill border border-to-line px-3.5 text-[13px] font-semibold text-to-text2"
+            >
+              Importieren
+            </button>
+            <button
+              type="button"
+              onClick={() => openEdit(null)}
+              className="flex h-[34px] shrink-0 items-center gap-1.5 rounded-to-pill bg-to-accent px-3.5 text-[13px] font-semibold text-to-onAccent"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              Neu
+            </button>
+          </div>
         }
       />
 
