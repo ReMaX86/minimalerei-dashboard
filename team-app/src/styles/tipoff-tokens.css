@@ -78,6 +78,39 @@
   --to-display-num: 40px; /* Große Zähler (z. B. "10/12" im Kader) */
 }
 
+/* "Day Court" — helle Variante, einzelne bewusste Entscheidung pro Gerät
+   (siehe ThemeContext.tsx), nicht automatisch nach Systemfarbmodus. Dunkel
+   bleibt für alle der Startzustand. Keine Werte einfach invertiert: der
+   Akzent wird für den hellen Hintergrund dunkler (sonst zu wenig Kontrast
+   als Text/Icon-Farbe), alle übrigen Töne eigens für Hell abgestimmt statt
+   1:1 aus "Night Court" gespiegelt. */
+:root[data-theme='light'] {
+  --to-bg: #F5F6F8;
+  --to-surface: #FFFFFF;
+  --to-surface-2: #EEF0F3;
+  --to-border: #E3E6EB;
+  --to-border-matchday: #CFE6A0;
+  --to-line: #D8DCE2;
+  --to-divider: #EAECF0;
+  --to-text: #14171C;
+  --to-text-2: #4B515C;
+  --to-text-3: #6C7380;
+  --to-text-disabled: #A7ADB6;
+  --to-accent: #4F7A0A;
+  --to-accent-hover: #3D5F08;
+  --to-accent-soft: rgba(79, 122, 10, 0.12);
+  --to-on-accent: #FFFFFF;
+  --to-danger: #D1314B;
+  --to-danger-text: #A8213A;
+  --to-danger-soft: rgba(209, 49, 75, 0.1);
+  --to-danger-frame: #F3C8D1;
+  --to-vacation: #8A6414;
+  --to-vacation-soft: rgba(138, 100, 20, 0.12);
+  --to-vacation-frame: #EDE0BE;
+  --to-line-muted: #C7CCD3;
+  --to-accent-wash: rgba(79, 122, 10, 0.06);
+}
+
 /* Typo-Rollen */
 .to-display-sm,
 .to-display-xl,

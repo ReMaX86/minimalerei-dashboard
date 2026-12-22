@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { MyProfileModal } from './MyProfileModal';
 import { Switch } from './Switch';
 import { TeamPill, type TeamOption } from './TeamPill';
@@ -65,6 +66,7 @@ export function StartHeader({
   onPushChange: () => void;
 }) {
   const { role, trainer, player, viewer, logout, myTeams, activeTeamId, setActiveTeamId, clubName } = useAuth();
+  const { theme, setTheme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -235,6 +237,24 @@ export function StartHeader({
                   <Switch on={pushOn} />
                 </button>
               )}
+
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={theme === 'light'}
+                onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+                className="flex min-h-[52px] w-full items-center gap-3 border-t border-to-divider px-4 text-left text-[15px] text-to-text"
+              >
+                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-to-text2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4.5" />
+                  <path d="M12 2.5v2.2M12 19.3v2.2M4.2 4.2l1.55 1.55M18.25 18.25l1.55 1.55M2.5 12h2.2M19.3 12h2.2M4.2 19.8l1.55-1.55M18.25 5.75l1.55-1.55" />
+                </svg>
+                <span className="flex flex-1 flex-col gap-0.5">
+                  Helle Ansicht
+                  <span className="text-xs text-to-text3">{theme === 'light' ? 'An' : 'Aus'}</span>
+                </span>
+                <Switch on={theme === 'light'} />
+              </button>
 
               <button
                 type="button"
