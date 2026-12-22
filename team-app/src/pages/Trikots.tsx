@@ -337,11 +337,14 @@ export function Trikots() {
             </span>
             <div className="flex min-w-0 flex-col gap-0.5">
               <p className="text-[16px] font-semibold leading-tight -tracking-[0.01em] text-to-text">
-                Hat {pastSuggestion.name.split(' ')[0]} die Trikots mitgenommen?
+                Hat {pastSuggestion.name.split(' ')[0]} das {pastNeededSet === 'weiss' ? 'weiße' : 'schwarze'} Set mitgenommen?
               </p>
-              <p className="to-data text-[11px] text-to-text3">
-                {fmtDateBadge(state.pastGame.game_date)} · GEGEN {state.pastGame.opponent.toUpperCase()}
-              </p>
+              <div className="flex items-center gap-1.5">
+                <KitSwatch setId={pastNeededSet!} size={14} />
+                <p className="to-data text-[11px] text-to-text3">
+                  {pastNeededSet === 'weiss' ? 'WEISS' : 'SCHWARZ'} · {state.pastGame.is_home ? 'HEIM' : 'AUSWÄRTS'} · {fmtDateBadge(state.pastGame.game_date)} · GEGEN {state.pastGame.opponent.toUpperCase()}
+                </p>
+              </div>
             </div>
           </div>
 
