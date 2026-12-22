@@ -3,6 +3,7 @@ import { supabase } from '../../lib/supabase';
 import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { ErrorNote } from '../../components/ErrorNote';
 import { useTipoffLoader } from '../../hooks/useTipoffLoader';
+import { useAuth } from '../../context/AuthContext';
 import { fmtDateShort } from '../../lib/format';
 import type { Viewer } from '../../types/database';
 
@@ -110,6 +111,7 @@ function RightsCard({ lede, heading }: { lede?: string; heading?: string }) {
 }
 
 export function ViewersAdmin() {
+  const { activeTeamId } = useAuth();
   const [viewers, setViewers] = useState<Viewer[] | null>(null);
   const [codes, setCodes] = useState<Record<string, { code: string; createdAt: string }>>({});
   const [error, setError] = useState<string | null>(null);
@@ -126,9 +128,10 @@ export function ViewersAdmin() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
     const [{ data, error: loadError }, { data: codeRows, error: codesError }] = await Promise.all([
-      supabase.from('viewers').select('*').order('is_active', { ascending: false }).order('name'),
+      supabase.from('viewers').select('*').eq('team_id', activeTeamId).order('is_active', { ascending: false }).order('name'),
       supabase.rpc('list_viewer_access_codes')
     ]);
     if (loadError || codesError) {
@@ -144,7 +147,7 @@ export function ViewersAdmin() {
         ])
       )
     );
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden der Betrachter-Liste.'));
@@ -163,7 +166,10 @@ export function ViewersAdmin() {
     setBusy(true);
     setError(null);
     try {
-      const { data, error: rpcError } = await supabase.rpc('create_viewer', { p_name: name.trim() });
+      const { data, error: rpcError } = await supabase.rpc('create_viewer', {
+        p_name: name.trim(),
+        p_team_id: activeTeamId
+      });
       if (rpcError) throw rpcError;
       const row = (data as { viewer: Viewer; access_code: string }[])[0];
       setNewCode({ name: name.trim(), code: row.access_code });

@@ -6,6 +6,7 @@ import { useTipoffLoader } from '../../hooks/useTipoffLoader';
 import { fmtDateShort, fmtDateTimeShort } from '../../lib/format';
 import { isAnnouncementOpen } from '../../lib/announcements';
 import { useFeatureFlags } from '../../context/FeatureFlagsContext';
+import { useAuth } from '../../context/AuthContext';
 import {
   FEATURE_LABELS,
   type Announcement,
@@ -194,6 +195,7 @@ interface PersonRow {
 
 export function FeatureFlagsAdmin() {
   const { flags, loading, refresh } = useFeatureFlags();
+  const { activeTeamId } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<FeatureKey | null>(null);
   const [confirmKey, setConfirmKey] = useState<FeatureKey | null>(null);
@@ -218,31 +220,46 @@ export function FeatureFlagsAdmin() {
   const [pushWith, setPushWith] = useState<PersonRow[] | null>(null);
 
   const loadLiga = useCallback(async () => {
-    const { data } = await supabase.from('standings_sync_status').select('*').eq('id', 1).maybeSingle();
+    if (!activeTeamId) return;
+    const { data } = await supabase.from('standings_sync_status').select('*').eq('team_id', activeTeamId).maybeSingle();
     const row = data as StandingsSyncStatus | null;
     setLigaStatus(row);
     if (row) setLigaId(row.liga_id);
-  }, []);
+  }, [activeTeamId]);
 
   const loadAnnouncementCount = useCallback(async () => {
+    if (!activeTeamId) return;
     const [{ data: items }, { data: reads }] = await Promise.all([
-      supabase.from('announcements').select('id, kind, expires_at, ended_at'),
-      supabase.from('announcement_reads').select('announcement_id')
+      supabase.from('announcements').select('id, kind, expires_at, ended_at').eq('team_id', activeTeamId),
+      supabase.from('announcement_reads').select('announcement_id').eq('team_id', activeTeamId)
     ]);
-    const { count: activeCount } = await supabase.from('players').select('id', { count: 'exact', head: true }).eq('is_active', true);
+    const { count: activeCount } = await supabase
+      .from('players')
+      .select('id', { count: 'exact', head: true })
+      .eq('team_id', activeTeamId)
+      .eq('is_active', true);
     const readCountFor = (id: string) => ((reads as { announcement_id: string }[] | null) ?? []).filter((r) => r.announcement_id === id).length;
     const open = ((items as Announcement[] | null) ?? []).filter((a) => isAnnouncementOpen(a, readCountFor(a.id), activeCount ?? 0));
     setOpenAnnouncementCount(open.length);
-  }, []);
+  }, [activeTeamId]);
 
   const loadOffsets = useCallback(async () => {
-    const { data } = await supabase.from('reminder_offsets').select('*').order('minutes_before', { ascending: false });
+    if (!activeTeamId) return;
+    // Trainings-/Kader-Erinnerungen sind pro Mannschaft (team_id), Kampfgericht
+    // ist vereinsweit (club_id) — RLS beschränkt Letzteres ohnehin auf den
+    // eigenen Verein, daher reicht hier "area = officiating" als Filter.
+    const { data } = await supabase
+      .from('reminder_offsets')
+      .select('*')
+      .or(`team_id.eq.${activeTeamId},area.eq.officiating`)
+      .order('minutes_before', { ascending: false });
     setOffsets((data as ReminderOffset[] | null) ?? []);
-  }, []);
+  }, [activeTeamId]);
 
   const loadPush = useCallback(async () => {
+    if (!activeTeamId) return;
     const [{ data: activePlayers }, { data: subs }, { data: identities }] = await Promise.all([
-      supabase.from('players').select('id, name').eq('is_active', true).order('name'),
+      supabase.from('players').select('id, name').eq('team_id', activeTeamId).eq('is_active', true).order('name'),
       supabase.from('push_subscriptions').select('user_id, created_at'),
       supabase.rpc('admin_push_subscribers')
     ]);
@@ -268,7 +285,7 @@ export function FeatureFlagsAdmin() {
     }
     setPushWithout(without);
     setPushWith(withPush);
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     loadLiga();
@@ -281,7 +298,9 @@ export function FeatureFlagsAdmin() {
     setSavingKey(key);
     setError(null);
     try {
-      const { error: upsertError } = await supabase.from('feature_flags').upsert({ key, enabled }, { onConflict: 'key' });
+      const { error: upsertError } = await supabase
+        .from('feature_flags')
+        .upsert({ key, enabled, team_id: activeTeamId }, { onConflict: 'team_id,key' });
       if (upsertError) throw upsertError;
       await refresh();
     } catch {
@@ -670,7 +689,13 @@ export function FeatureFlagsAdmin() {
   );
 
   async function addOffset(area: ReminderArea, hours: number) {
-    const { error: insertError } = await supabase.from('reminder_offsets').insert({ area, minutes_before: Math.round(hours * 60) });
+    const { error: insertError } = await supabase.from('reminder_offsets').insert({
+      area,
+      minutes_before: Math.round(hours * 60),
+      // Kampfgericht ist vereinsweit (club_id, serverseitig per Trigger
+      // gefüllt) — Training/Kader sind an die aktive Mannschaft gebunden.
+      team_id: area === 'officiating' ? null : activeTeamId
+    });
     if (insertError) {
       setError('Erinnerung konnte nicht gespeichert werden.');
       return;
@@ -693,7 +718,10 @@ export function FeatureFlagsAdmin() {
     if (!trimmed) return;
     setLigaSaving(true);
     try {
-      const { error: updError } = await supabase.from('standings_sync_status').update({ liga_id: trimmed }).eq('id', 1);
+      const { error: updError } = await supabase
+        .from('standings_sync_status')
+        .update({ liga_id: trimmed })
+        .eq('team_id', activeTeamId);
       if (updError) throw updError;
       await loadLiga();
     } catch {

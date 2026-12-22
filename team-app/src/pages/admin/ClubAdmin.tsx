@@ -66,13 +66,34 @@ function AddTrainerForm({ team, onDone }: { team: Team; onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  const [success, setSuccess] = useState<string | null>(null);
 
   async function submit() {
-    if (!name.trim() || !email.trim() || password.length < 8) return;
+    if (!email.trim()) return;
     setBusy(true);
     setError(null);
     try {
+      // Existiert schon ein Trainer-Login mit dieser E-Mail (z. B. Co-Trainer
+      // einer anderen Mannschaft im selben Verein)? Dann nur verknüpfen,
+      // ohne zweiten Login anzulegen — siehe Mehrfach-Team-Trainer-Feature.
+      const { data: attachData, error: attachError } = await supabase.rpc('club_admin_attach_trainer_to_team', {
+        p_email: email.trim(),
+        p_team_id: team.id
+      });
+      if (!attachError) {
+        const row = (attachData as { trainer_name: string }[] | null)?.[0];
+        setEmail('');
+        setSuccess(`${row?.trainer_name ?? 'Trainer'} ist jetzt auch mit ${team.name} verknüpft.`);
+        onDone();
+        return;
+      }
+      if (attachError.message !== 'trainer_not_found') throw attachError;
+
+      if (!name.trim() || password.length < 8) {
+        setError('Für einen neuen Login bitte Name und Passwort (mind. 8 Zeichen) angeben.');
+        return;
+      }
+
       const {
         data: { session }
       } = await supabase.auth.getSession();
@@ -92,7 +113,7 @@ function AddTrainerForm({ team, onDone }: { team: Team; onDone: () => void }) {
       setName('');
       setEmail('');
       setPassword('');
-      setSuccess(true);
+      setSuccess('Neuer Trainer-Login angelegt.');
       onDone();
     } catch (err) {
       setError(err instanceof Error && err.message !== 'unknown_error' ? err.message : 'Trainer konnte nicht angelegt werden.');
@@ -109,13 +130,11 @@ function AddTrainerForm({ team, onDone }: { team: Team; onDone: () => void }) {
       }}
       className="flex flex-col gap-2 border-t border-to-surface2 px-3.5 py-3"
     >
-      <span className="to-data text-[9px] tracking-[0.12em] text-to-text3">TRAINER-LOGIN FÜR {team.name.toUpperCase()}</span>
-      <input
-        className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
-        placeholder="Name"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-      />
+      <span className="to-data text-[9px] tracking-[0.12em] text-to-text3">TRAINER FÜR {team.name.toUpperCase()}</span>
+      <span className="text-[11px] leading-relaxed text-to-textDisabled">
+        Ist die E-Mail schon ein Trainer-Login im Verein, wird nur diese Mannschaft dazu verknüpft — kein neues Passwort nötig.
+        Sonst Name und Passwort für einen neuen Login ausfüllen.
+      </span>
       <input
         className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
         placeholder="E-Mail"
@@ -125,20 +144,22 @@ function AddTrainerForm({ team, onDone }: { team: Team; onDone: () => void }) {
       />
       <input
         className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
-        placeholder="Passwort (mind. 8 Zeichen)"
+        placeholder="Name (nur für neuen Login)"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <input
+        className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
+        placeholder="Passwort (nur für neuen Login, mind. 8 Zeichen)"
         type="password"
         value={password}
         onChange={(e) => setPassword(e.target.value)}
       />
-      <button
-        type="submit"
-        disabled={busy || !name.trim() || !email.trim() || password.length < 8}
-        className="btn-primary h-10 shrink-0 text-sm"
-      >
-        Trainer-Login anlegen
+      <button type="submit" disabled={busy || !email.trim()} className="btn-primary h-10 shrink-0 text-sm">
+        Trainer hinzufügen
       </button>
       {error && <span className="text-[12px] text-to-dangerText">{error}</span>}
-      {success && <span className="text-[12px] text-to-accent">Login angelegt — die Zugangsdaten jetzt an den Trainer weitergeben.</span>}
+      {success && <span className="text-[12px] text-to-accent">{success}</span>}
     </form>
   );
 }

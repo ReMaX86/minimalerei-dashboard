@@ -18,19 +18,20 @@ interface FeatureFlagsState {
 const FeatureFlagsContext = createContext<FeatureFlagsState | null>(null);
 
 export function FeatureFlagsProvider({ children }: { children: ReactNode }) {
-  const { role } = useAuth();
+  const { role, activeTeamId } = useAuth();
   const [flags, setFlags] = useState<Flags>(DEFAULT_FLAGS);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
-    const { data } = await supabase.from('feature_flags').select('*');
+    if (!activeTeamId) return;
+    const { data } = await supabase.from('feature_flags').select('*').eq('team_id', activeTeamId);
     const next = { ...DEFAULT_FLAGS };
     (data ?? []).forEach((row: { key: string; enabled: boolean }) => {
       if (row.key in next) next[row.key as FeatureKey] = row.enabled;
     });
     setFlags(next);
     setLoading(false);
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     if (role === 'loading') return;
@@ -40,7 +41,7 @@ export function FeatureFlagsProvider({ children }: { children: ReactNode }) {
       return;
     }
     refresh().catch(() => setLoading(false));
-  }, [role, refresh]);
+  }, [role, activeTeamId, refresh]);
 
   return (
     <FeatureFlagsContext.Provider value={{ flags, loading, refresh }}>{children}</FeatureFlagsContext.Provider>

@@ -5,6 +5,7 @@ import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { ErrorNote } from '../../components/ErrorNote';
 import { useTipoffLoader } from '../../hooks/useTipoffLoader';
 import { fmtDateShort } from '../../lib/format';
+import { useAuth } from '../../context/AuthContext';
 import { POSITION_LABELS, SKILL_OPTIONS, type Player, type PlayerPosition } from '../../types/database';
 
 // Element 15 "Admin · Spieler" — Neugestaltung nach docs/design/tipoff-
@@ -152,6 +153,7 @@ function SwitchRow({
 }
 
 export function PlayersAdmin() {
+  const { activeTeamId } = useAuth();
   const [searchParams] = useSearchParams();
   const [players, setPlayers] = useState<Player[] | null>(null);
   const [codes, setCodes] = useState<Record<string, { code: string; createdAt: string }>>({});
@@ -173,9 +175,15 @@ export function PlayersAdmin() {
   const [savingDetails, setSavingDetails] = useState(false);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
     const [{ data, error: loadError }, { data: codeRows, error: codesError }] = await Promise.all([
-      supabase.from('players').select('*').order('is_active', { ascending: false }).order('name'),
+      supabase
+        .from('players')
+        .select('*')
+        .eq('team_id', activeTeamId)
+        .order('is_active', { ascending: false })
+        .order('name'),
       supabase.rpc('list_player_access_codes')
     ]);
     if (loadError || codesError) {
@@ -191,7 +199,7 @@ export function PlayersAdmin() {
         ])
       )
     );
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden der Spielerliste.'));
@@ -223,7 +231,10 @@ export function PlayersAdmin() {
     setBusy(true);
     setError(null);
     try {
-      const { data, error: rpcError } = await supabase.rpc('create_player', { p_name: name.trim() });
+      const { data, error: rpcError } = await supabase.rpc('create_player', {
+        p_name: name.trim(),
+        p_team_id: activeTeamId
+      });
       if (rpcError) throw rpcError;
       const row = (data as { player: Player; access_code: string }[])[0];
       setNewCode({ name: name.trim(), code: row.access_code });

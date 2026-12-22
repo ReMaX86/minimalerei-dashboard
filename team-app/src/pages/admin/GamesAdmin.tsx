@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useFeatureFlags } from '../../context/FeatureFlagsContext';
+import { useAuth } from '../../context/AuthContext';
 import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { ErrorNote } from '../../components/ErrorNote';
 import { useTipoffLoader } from '../../hooks/useTipoffLoader';
@@ -335,6 +336,7 @@ function ResetConfirmSheet({
 
 export function GamesAdmin() {
   const { flags } = useFeatureFlags();
+  const { activeTeamId } = useAuth();
   const [games, setGames] = useState<Game[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -352,14 +354,20 @@ export function GamesAdmin() {
   const [savingScore, setSavingScore] = useState(false);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
-    const { data, error: loadError } = await supabase.from('games').select('*').order('game_date').order('game_time');
+    const { data, error: loadError } = await supabase
+      .from('games')
+      .select('*')
+      .eq('team_id', activeTeamId)
+      .order('game_date')
+      .order('game_time');
     if (loadError) {
       setError('Fehler beim Laden der Spiele.');
       return;
     }
     setGames((data as Game[]) ?? []);
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden der Spiele.'));
@@ -424,7 +432,7 @@ export function GamesAdmin() {
     };
     try {
       const { error: saveError } = isNewGame
-        ? await supabase.from('games').insert(payload)
+        ? await supabase.from('games').insert({ ...payload, team_id: activeTeamId })
         : await supabase.from('games').update(payload).eq('id', selectedId);
       if (saveError) throw saveError;
       await load();

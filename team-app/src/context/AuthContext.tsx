@@ -12,6 +12,12 @@ import type { Player, Trainer, Viewer } from '../types/database';
 
 type Role = 'loading' | 'guest' | 'trainer' | 'player' | 'viewer';
 
+export interface MyTeam {
+  team_id: string;
+  team_name: string;
+  is_primary: boolean;
+}
+
 interface AuthState {
   role: Role;
   trainer: Trainer | null;
@@ -19,6 +25,13 @@ interface AuthState {
   viewer: Viewer | null;
   isAdmin: boolean;
   isClubAdmin: boolean;
+  // Mannschaften, für die der aktuelle Trainer handeln darf (eigene
+  // Mannschaft, als Vereins-Admin alle Mannschaften des Vereins, oder per
+  // trainer_team_memberships zusätzlich zugeordnete) — für einen Trainer mit
+  // nur einer Mannschaft ein Array mit genau einem Eintrag.
+  myTeams: MyTeam[];
+  activeTeamId: string | null;
+  setActiveTeamId: (teamId: string) => void;
   passwordRecovery: boolean;
   clearPasswordRecovery: () => void;
   loginTrainer: (email: string, password: string) => Promise<void>;
@@ -29,12 +42,26 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+const ACTIVE_TEAM_STORAGE_KEY = 'tipoff_active_team_id';
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [role, setRole] = useState<Role>('loading');
   const [trainer, setTrainer] = useState<Trainer | null>(null);
   const [player, setPlayer] = useState<Player | null>(null);
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
+  const [myTeams, setMyTeams] = useState<MyTeam[]>([]);
+  const [activeTeamId, setActiveTeamIdState] = useState<string | null>(null);
+
+  const setActiveTeamId = useCallback((teamId: string) => {
+    setActiveTeamIdState(teamId);
+    try {
+      localStorage.setItem(ACTIVE_TEAM_STORAGE_KEY, teamId);
+    } catch {
+      // localStorage kann in manchen Kontexten (privates Fenster, o. ä.)
+      // nicht verfügbar sein — die Auswahl gilt dann nur für diese Sitzung.
+    }
+  }, []);
 
   const resolveSession = useCallback(async () => {
     const {
@@ -46,6 +73,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setTrainer(null);
       setPlayer(null);
       setViewer(null);
+      setMyTeams([]);
+      setActiveTeamIdState(null);
       return;
     }
 
@@ -60,6 +89,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setPlayer(null);
       setViewer(null);
       setRole('trainer');
+
+      const { data: teamsData } = await supabase.rpc('list_my_teams');
+      const teams = (teamsData ?? []) as MyTeam[];
+      setMyTeams(teams);
+
+      let stored: string | null = null;
+      try {
+        stored = localStorage.getItem(ACTIVE_TEAM_STORAGE_KEY);
+      } catch {
+        // s. o. — localStorage kann fehlen.
+      }
+      const storedIsValid = !!stored && teams.some((t) => t.team_id === stored);
+      const primary = teams.find((t) => t.is_primary);
+      setActiveTeamIdState(storedIsValid ? stored! : (primary?.team_id ?? teams[0]?.team_id ?? null));
       return;
     }
 
@@ -80,6 +123,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setTrainer(null);
         setViewer(null);
         setRole('player');
+        // Spieler sind nie mehreren Mannschaften zugeordnet — kein
+        // Team-Wechsler nötig, aber Admin-Unterseiten brauchen trotzdem
+        // ein aktives Team (für einen spielenden Co-Trainer, is_admin).
+        setMyTeams([]);
+        setActiveTeamIdState((playerRow as Player).team_id);
         return;
       }
     }
@@ -97,6 +145,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setTrainer(null);
         setPlayer(null);
         setRole('viewer');
+        setMyTeams([]);
+        setActiveTeamIdState(null);
         return;
       }
     }
@@ -105,6 +155,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setTrainer(null);
     setPlayer(null);
     setViewer(null);
+    setMyTeams([]);
+    setActiveTeamIdState(null);
   }, []);
 
   useEffect(() => {
@@ -163,6 +215,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setTrainer(null);
     setPlayer(null);
     setViewer(null);
+    setMyTeams([]);
+    setActiveTeamIdState(null);
   }, []);
 
   const refreshPlayer = useCallback(async () => {
@@ -184,6 +238,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       viewer,
       isAdmin,
       isClubAdmin,
+      myTeams,
+      activeTeamId,
+      setActiveTeamId,
       passwordRecovery,
       clearPasswordRecovery,
       loginTrainer,
@@ -198,6 +255,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       viewer,
       isAdmin,
       isClubAdmin,
+      myTeams,
+      activeTeamId,
+      setActiveTeamId,
       passwordRecovery,
       clearPasswordRecovery,
       loginTrainer,

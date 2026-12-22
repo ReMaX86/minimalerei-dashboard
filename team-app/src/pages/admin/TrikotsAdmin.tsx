@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase';
 import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { ErrorNote } from '../../components/ErrorNote';
 import { useTipoffLoader } from '../../hooks/useTipoffLoader';
+import { useAuth } from '../../context/AuthContext';
 import { fmtDateShort } from '../../lib/format';
 import { washCountsFor } from '../../lib/trikots';
 import type { Player, TrikotSet, TrikotSetId, TrikotWashAdjustmentLogRow, TrikotWashLogRow } from '../../types/database';
@@ -323,6 +324,7 @@ function ResetSheet({
 }
 
 export function TrikotsAdmin() {
+  const { activeTeamId } = useAuth();
   const [view, setView] = useState<View>('main');
   const [sets, setSets] = useState<TrikotSet[] | null>(null);
   const [players, setPlayers] = useState<Player[] | null>(null);
@@ -344,12 +346,13 @@ export function TrikotsAdmin() {
   const [resetBusy, setResetBusy] = useState(false);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
     const [setsRes, playersRes, washRes, adjustmentRes] = await Promise.all([
-      supabase.from('trikot_sets').select('*').order('id'),
-      supabase.from('players').select('*').eq('is_active', true),
-      supabase.from('trikot_wash_log').select('*'),
-      supabase.from('trikot_wash_adjustment_log').select('*')
+      supabase.from('trikot_sets').select('*').eq('team_id', activeTeamId).order('id'),
+      supabase.from('players').select('*').eq('team_id', activeTeamId).eq('is_active', true),
+      supabase.from('trikot_wash_log').select('*').eq('team_id', activeTeamId),
+      supabase.from('trikot_wash_adjustment_log').select('*').eq('team_id', activeTeamId)
     ]);
     if (setsRes.error || playersRes.error || washRes.error || adjustmentRes.error) {
       setError('Fehler beim Laden.');
@@ -359,7 +362,7 @@ export function TrikotsAdmin() {
     setPlayers((playersRes.data as Player[]) ?? []);
     setWashLog((washRes.data as TrikotWashLogRow[]) ?? []);
     setAdjustmentLog((adjustmentRes.data as TrikotWashAdjustmentLogRow[]) ?? []);
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden.'));
@@ -390,7 +393,7 @@ export function TrikotsAdmin() {
       if (delta !== 0) {
         const { error: insertError } = await supabase
           .from('trikot_wash_adjustment_log')
-          .insert({ player_id: editPlayer.id, delta, reason: reason || null });
+          .insert({ player_id: editPlayer.id, delta, reason: reason || null, team_id: activeTeamId });
         if (insertError) throw insertError;
       }
       setEditPlayer(null);
@@ -418,7 +421,7 @@ export function TrikotsAdmin() {
     const rows = alphabetical
       .map((p) => ({ player_id: p.id, delta: bulkValueFor(p) - (washCounts[p.id] ?? 0) }))
       .filter((r) => r.delta !== 0)
-      .map((r) => ({ ...r, reason: BULK_REASON }));
+      .map((r) => ({ ...r, reason: BULK_REASON, team_id: activeTeamId }));
     setBulkBusy(true);
     setActionError(null);
     try {
@@ -440,7 +443,11 @@ export function TrikotsAdmin() {
     setPickBusy(true);
     setActionError(null);
     try {
-      const { error: rpcError } = await supabase.rpc('transfer_trikot_set', { p_set_id: setId, p_to_player_id: playerId });
+      const { error: rpcError } = await supabase.rpc('transfer_trikot_set', {
+        p_set_id: setId,
+        p_to_player_id: playerId,
+        p_team_id: activeTeamId
+      });
       if (rpcError) throw rpcError;
       setPickSetId(null);
       await load();
@@ -455,7 +462,7 @@ export function TrikotsAdmin() {
     setResetBusy(true);
     setActionError(null);
     try {
-      const { error: rpcError } = await supabase.rpc('reset_trikots');
+      const { error: rpcError } = await supabase.rpc('reset_trikots', { p_team_id: activeTeamId });
       if (rpcError) throw rpcError;
       setShowReset(false);
       setView('main');

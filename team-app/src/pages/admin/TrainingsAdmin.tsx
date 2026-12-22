@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase';
 import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { ErrorNote } from '../../components/ErrorNote';
 import { useTipoffLoader } from '../../hooks/useTipoffLoader';
+import { useAuth } from '../../context/AuthContext';
 import { DateField, TimeField } from '../../components/DateTimeField';
 import { IconChevronRight } from '../../components/NavIcons';
 import { dayOfMonth, fmtDate, fmtDateShort, fmtTime, monthShort, weekdayBadge } from '../../lib/format';
@@ -210,6 +211,7 @@ function CancelSheet({
 }
 
 export function TrainingsAdmin() {
+  const { activeTeamId } = useAuth();
   const [trainings, setTrainings] = useState<Training[] | null>(null);
   const [overrides, setOverrides] = useState<TrainingOverride[] | null>(null);
   const [sessions, setSessions] = useState<Training[] | null>(null);
@@ -231,8 +233,9 @@ export function TrainingsAdmin() {
   const [cancelBusy, setCancelBusy] = useState(false);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
-    const { data, error: loadError } = await supabase.from('trainings').select('*');
+    const { data, error: loadError } = await supabase.from('trainings').select('*').eq('team_id', activeTeamId);
     if (loadError) {
       setError('Fehler beim Laden der Trainingszeiten.');
       return;
@@ -242,17 +245,18 @@ export function TrainingsAdmin() {
         .filter((t) => t.weekday !== null)
         .sort((a, b) => weekdayIndex(a.weekday!) - weekdayIndex(b.weekday!) || a.start_time.localeCompare(b.start_time))
     );
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden der Trainingszeiten.'));
   }, [load]);
 
   const loadOverrides = useCallback(async () => {
+    if (!activeTeamId) return;
     setActionError(null);
     const [overridesRes, sessionsRes] = await Promise.all([
-      supabase.from('training_overrides').select('*'),
-      supabase.from('trainings').select('*').not('override_id', 'is', null)
+      supabase.from('training_overrides').select('*').eq('team_id', activeTeamId),
+      supabase.from('trainings').select('*').eq('team_id', activeTeamId).not('override_id', 'is', null)
     ]);
     if (overridesRes.error || sessionsRes.error) {
       setActionError('Fehler beim Laden der Ferienzeiten.');
@@ -260,7 +264,7 @@ export function TrainingsAdmin() {
     }
     setOverrides([...((overridesRes.data as TrainingOverride[]) ?? [])].sort((a, b) => a.start_date.localeCompare(b.start_date)));
     setSessions((sessionsRes.data as Training[]) ?? []);
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     loadOverrides().catch(() => setActionError('Fehler beim Laden der Ferienzeiten.'));
@@ -292,7 +296,7 @@ export function TrainingsAdmin() {
       const { error: saveError } =
         timeView?.mode === 'edit'
           ? await supabase.from('trainings').update(payload).eq('id', timeView.training.id)
-          : await supabase.from('trainings').insert(payload);
+          : await supabase.from('trainings').insert({ ...payload, team_id: activeTeamId });
       if (saveError) throw saveError;
       setTimeView(null);
       await load();
@@ -344,7 +348,7 @@ export function TrainingsAdmin() {
       const { error: saveError } =
         ruleView?.mode === 'edit'
           ? await supabase.from('training_overrides').update(payload).eq('id', ruleView.override.id)
-          : await supabase.from('training_overrides').insert(payload);
+          : await supabase.from('training_overrides').insert({ ...payload, team_id: activeTeamId });
       if (saveError) throw saveError;
       setRuleView(null);
       await loadOverrides();
@@ -380,7 +384,8 @@ export function TrainingsAdmin() {
         start_time: sessionForm.start_time,
         end_time: sessionForm.end_time,
         location: sessionForm.location.trim(),
-        override_id: overrideId
+        override_id: overrideId,
+        team_id: activeTeamId
       });
       if (insertError) throw insertError;
       setSessionForm(EMPTY_SESSION_FORM);
@@ -412,7 +417,8 @@ export function TrainingsAdmin() {
         start_date: cancelOcc.date,
         end_date: cancelOcc.date,
         mode: 'cancelled',
-        note
+        note,
+        team_id: activeTeamId
       });
       if (insertError) throw insertError;
       setCancelOcc(null);

@@ -42,7 +42,7 @@ const FEATURE_TAB_FLAG: Record<(typeof FEATURE_TABS)[number]['id'], keyof Return
 
 export function Admin() {
   const { flags } = useFeatureFlags();
-  const { trainer, player, isClubAdmin } = useAuth();
+  const { trainer, player, isClubAdmin, myTeams, activeTeamId, setActiveTeamId } = useAuth();
   // Ein reiner Vereins-Admin ohne eigene Mannschaft (team_id null — z. B. ein
   // Abteilungsleiter) hat keinen Team-Kontext, den CORE_TABS/FEATURE_TABS
   // voraussetzen (Spieler, Spiele, Training, …) — für den gibt es nur den
@@ -71,6 +71,26 @@ export function Admin() {
 
   return (
     <div className="space-y-4">
+      {/* Nur sichtbar, wenn ein Trainer tatsächlich mehr als eine Mannschaft
+          verwalten kann (Vereins-Admin oder zusätzliche Mitgliedschaft) —
+          im häufigen Einzel-Team-Fall bleibt die Oberfläche unverändert. */}
+      {hasOwnTeam && myTeams.length > 1 && (
+        <label className="flex items-center gap-2 text-[13px] text-to-text2">
+          <span className="shrink-0">Mannschaft</span>
+          <select
+            value={activeTeamId ?? ''}
+            onChange={(e) => setActiveTeamId(e.target.value)}
+            className="h-9 w-full rounded-to-pill border border-to-border bg-to-surface px-3 text-to-text"
+          >
+            {myTeams.map((t) => (
+              <option key={t.team_id} value={t.team_id}>
+                {t.team_name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
       <div className="relative -mx-5">
         <div
           className="flex gap-1.5 overflow-x-auto px-5 pb-2 pt-0.5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"

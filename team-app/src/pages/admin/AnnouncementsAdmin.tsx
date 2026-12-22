@@ -190,7 +190,7 @@ function PublishedSheet({ kind, push, activeCount, onClose }: { kind: Announceme
 }
 
 export function AnnouncementsAdmin() {
-  const { trainer, player } = useAuth();
+  const { trainer, player, activeTeamId } = useAuth();
   const authorName = trainer?.name ?? player?.name ?? 'Trainer';
 
   const [items, setItems] = useState<Announcement[] | null>(null);
@@ -212,11 +212,12 @@ export function AnnouncementsAdmin() {
   const [endedOpen, setEndedOpen] = useState(false);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
     const [itemsRes, readsRes, playersRes] = await Promise.all([
-      supabase.from('announcements').select('*').order('created_at', { ascending: false }),
-      supabase.from('announcement_reads').select('*'),
-      supabase.from('players').select('id').eq('is_active', true)
+      supabase.from('announcements').select('*').eq('team_id', activeTeamId).order('created_at', { ascending: false }),
+      supabase.from('announcement_reads').select('*').eq('team_id', activeTeamId),
+      supabase.from('players').select('id').eq('team_id', activeTeamId).eq('is_active', true)
     ]);
     if (itemsRes.error || readsRes.error || playersRes.error) {
       setError('Fehler beim Laden der Meldungen.');
@@ -225,7 +226,7 @@ export function AnnouncementsAdmin() {
     setItems((itemsRes.data as Announcement[]) ?? []);
     setReads((readsRes.data as AnnouncementReadRow[]) ?? []);
     setActiveCount((playersRes.data as { id: string }[]).length);
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden der Meldungen.'));
@@ -286,7 +287,8 @@ export function AnnouncementsAdmin() {
           kind,
           author_name: authorName,
           expires_at: computeExpiresAt(kind, nowIso),
-          push_requested: effectivePush
+          push_requested: effectivePush,
+          team_id: activeTeamId
         });
         if (insertError) throw insertError;
         setText('');
