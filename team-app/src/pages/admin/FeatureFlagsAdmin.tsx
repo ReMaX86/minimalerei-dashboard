@@ -618,7 +618,12 @@ export function FeatureFlagsAdmin() {
                 const isOn = flags[f.id] && !blocked;
                 const status = statusFor(f, isOn) ?? (isOn ? null : { text: f.keep ? 'AUS · DATEN BLEIBEN GESPEICHERT' : 'AUS', tone: '' as const });
                 const toneClass = status?.tone === 'volt' ? 'text-to-accent' : status?.tone === 'warn' ? 'text-to-vacation' : 'text-to-textDisabled';
-                const clickable = f.detail && isOn;
+                // Liga-Tabelle ist ein Sonderfall: sie bleibt absichtlich
+                // "AUS"/blockiert, bis der erste Sync erfolgreich war — die
+                // Detailseite mit dem Liga-ID-Feld muss aber genau deshalb
+                // auch VOR dem ersten Sync erreichbar sein, sonst gäbe es
+                // keinen Weg mehr hinein (siehe isBlocked()/statusFor() oben).
+                const clickable = f.id === 'standings' ? true : f.detail && isOn;
                 const Row = (
                   <span className={`flex flex-1 flex-col gap-0.5 ${isOn ? '' : 'opacity-70'}`}>
                     <span className={`text-[14px] font-medium ${isOn ? 'text-to-text' : 'text-to-text3'}`}>{f.name}</span>
