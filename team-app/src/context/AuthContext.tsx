@@ -32,6 +32,7 @@ interface AuthState {
   myTeams: MyTeam[];
   activeTeamId: string | null;
   setActiveTeamId: (teamId: string) => void;
+  clubName: string | null;
   passwordRecovery: boolean;
   clearPasswordRecovery: () => void;
   loginTrainer: (email: string, password: string) => Promise<void>;
@@ -52,6 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [myTeams, setMyTeams] = useState<MyTeam[]>([]);
   const [activeTeamId, setActiveTeamIdState] = useState<string | null>(null);
+  const [clubName, setClubName] = useState<string | null>(null);
 
   const setActiveTeamId = useCallback((teamId: string) => {
     setActiveTeamIdState(teamId);
@@ -61,6 +63,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // localStorage kann in manchen Kontexten (privates Fenster, o. ä.)
       // nicht verfügbar sein — die Auswahl gilt dann nur für diese Sitzung.
     }
+  }, []);
+
+  // Gemeinsam für Trainer/Spieler/Betrachter: list_my_teams() liefert für
+  // alle drei Rollen etwas Sinnvolles zurück (Trainer: eigene + ggf. über
+  // Vereins-Admin/Mitgliedschaft zusätzliche Mannschaften; Spieler/
+  // Betrachter: immer genau die eigene, einzige Mannschaft, da die
+  // Funktion intern über current_team_id() auch deren Auth-Link auflöst) —
+  // ebenso liefert die clubs-Select-Policy (id = current_club_id()) für
+  // alle drei automatisch genau die eigene Vereins-Zeile ohne Filter.
+  const loadTeamsAndClub = useCallback(async () => {
+    const [{ data: teamsData }, { data: clubRow }] = await Promise.all([
+      supabase.rpc('list_my_teams'),
+      supabase.from('clubs').select('name').maybeSingle()
+    ]);
+    return {
+      teams: (teamsData ?? []) as MyTeam[],
+      clubName: (clubRow as { name: string } | null)?.name ?? null
+    };
+  }, []);
+
+  const pickActiveTeamId = useCallback((teams: MyTeam[]) => {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(ACTIVE_TEAM_STORAGE_KEY);
+    } catch {
+      // localStorage kann in manchen Kontexten (privates Fenster, o. ä.)
+      // nicht verfügbar sein — die Auswahl gilt dann nur für diese Sitzung.
+    }
+    const storedIsValid = !!stored && teams.some((t) => t.team_id === stored);
+    const primary = teams.find((t) => t.is_primary);
+    return storedIsValid ? stored! : (primary?.team_id ?? teams[0]?.team_id ?? null);
   }, []);
 
   const resolveSession = useCallback(async () => {
@@ -75,6 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setViewer(null);
       setMyTeams([]);
       setActiveTeamIdState(null);
+      setClubName(null);
       return;
     }
 
@@ -90,19 +124,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setViewer(null);
       setRole('trainer');
 
-      const { data: teamsData } = await supabase.rpc('list_my_teams');
-      const teams = (teamsData ?? []) as MyTeam[];
+      const { teams, clubName: name } = await loadTeamsAndClub();
       setMyTeams(teams);
-
-      let stored: string | null = null;
-      try {
-        stored = localStorage.getItem(ACTIVE_TEAM_STORAGE_KEY);
-      } catch {
-        // s. o. — localStorage kann fehlen.
-      }
-      const storedIsValid = !!stored && teams.some((t) => t.team_id === stored);
-      const primary = teams.find((t) => t.is_primary);
-      setActiveTeamIdState(storedIsValid ? stored! : (primary?.team_id ?? teams[0]?.team_id ?? null));
+      setClubName(name);
+      setActiveTeamIdState(pickActiveTeamId(teams));
       return;
     }
 
@@ -123,11 +148,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setTrainer(null);
         setViewer(null);
         setRole('player');
-        // Spieler sind nie mehreren Mannschaften zugeordnet — kein
-        // Team-Wechsler nötig, aber Admin-Unterseiten brauchen trotzdem
-        // ein aktives Team (für einen spielenden Co-Trainer, is_admin).
-        setMyTeams([]);
-        setActiveTeamIdState((playerRow as Player).team_id);
+        // Spieler sind nie mehreren Mannschaften zugeordnet (list_my_teams()
+        // liefert hier immer genau einen Eintrag) — kein Team-Wechsler
+        // nötig, aber Admin-Unterseiten brauchen trotzdem ein aktives Team
+        // (für einen spielenden Co-Trainer, is_admin).
+        const { teams, clubName: name } = await loadTeamsAndClub();
+        setMyTeams(teams);
+        setClubName(name);
+        setActiveTeamIdState(teams[0]?.team_id ?? (playerRow as Player).team_id);
         return;
       }
     }
@@ -145,8 +173,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setTrainer(null);
         setPlayer(null);
         setRole('viewer');
-        setMyTeams([]);
-        setActiveTeamIdState(null);
+        const { teams, clubName: name } = await loadTeamsAndClub();
+        setMyTeams(teams);
+        setClubName(name);
+        setActiveTeamIdState(teams[0]?.team_id ?? (viewerRow as Viewer).team_id);
         return;
       }
     }
@@ -157,7 +187,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setViewer(null);
     setMyTeams([]);
     setActiveTeamIdState(null);
-  }, []);
+    setClubName(null);
+  }, [loadTeamsAndClub, pickActiveTeamId]);
 
   useEffect(() => {
     resolveSession();
@@ -217,6 +248,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setViewer(null);
     setMyTeams([]);
     setActiveTeamIdState(null);
+    setClubName(null);
   }, []);
 
   const refreshPlayer = useCallback(async () => {
@@ -241,6 +273,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       myTeams,
       activeTeamId,
       setActiveTeamId,
+      clubName,
       passwordRecovery,
       clearPasswordRecovery,
       loginTrainer,
@@ -258,6 +291,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       myTeams,
       activeTeamId,
       setActiveTeamId,
+      clubName,
       passwordRecovery,
       clearPasswordRecovery,
       loginTrainer,

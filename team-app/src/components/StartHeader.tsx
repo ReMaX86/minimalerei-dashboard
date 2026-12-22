@@ -3,12 +3,8 @@ import { useAuth } from '../context/AuthContext';
 import { MyProfileModal } from './MyProfileModal';
 import { Switch } from './Switch';
 import { TeamPill, type TeamOption } from './TeamPill';
+import { TeamSwitcherSheet } from './TeamSwitcherSheet';
 import { subscribeToPush, unsubscribeFromPush, type PushStatus } from '../lib/push';
-
-// Nur ein Team heute (siehe PRODUCT.md) — die Team-Pille wechselt trotzdem
-// schon automatisch auf den Button-mit-Pfeil-Zustand, sobald diese Liste
-// später mehr als ein Element hat (die Auswahl selbst kommt dann dazu).
-const TEAMS: TeamOption[] = [{ name: 'TB Wülfrath', squad: 'Herren' }];
 
 function daysUntil(dateStr: string): number {
   const today = new Date();
@@ -68,11 +64,21 @@ export function StartHeader({
   pushStatus: PushStatus | 'loading';
   onPushChange: () => void;
 }) {
-  const { role, trainer, player, viewer, logout } = useAuth();
+  const { role, trainer, player, viewer, logout, myTeams, activeTeamId, setActiveTeamId, clubName } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // Team-Pille zeigt die aktive Mannschaft zuerst (teams[0], siehe
+  // TeamPill.tsx) — bei mehr als einer wechselt sie automatisch auf den
+  // Button-mit-Pfeil-Zustand.
+  const activeTeam = myTeams.find((t) => t.team_id === activeTeamId);
+  const otherTeams = myTeams.filter((t) => t.team_id !== activeTeamId);
+  const pillTeams: TeamOption[] = activeTeam
+    ? [activeTeam, ...otherTeams].map((t) => ({ name: clubName ?? 'Tipoff', squad: t.team_name }))
+    : [];
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -140,7 +146,7 @@ export function StartHeader({
   return (
     <div className="flex flex-col gap-8">
       <div className="flex items-center justify-between gap-3">
-        <TeamPill teams={TEAMS} />
+        <TeamPill teams={pillTeams} onOpenSwitcher={() => setSwitcherOpen(true)} />
 
         <div ref={menuRef} className="relative shrink-0">
           <button
@@ -257,6 +263,14 @@ export function StartHeader({
       </div>
 
       {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+      {switcherOpen && (
+        <TeamSwitcherSheet
+          teams={myTeams}
+          activeTeamId={activeTeamId}
+          onSelect={setActiveTeamId}
+          onClose={() => setSwitcherOpen(false)}
+        />
+      )}
     </div>
   );
 }

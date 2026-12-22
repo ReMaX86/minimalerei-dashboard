@@ -239,6 +239,7 @@ export interface Viewer {
   name: string;
   is_active: boolean;
   created_at: string;
+  team_id: string;
 }
 
 export interface Game {

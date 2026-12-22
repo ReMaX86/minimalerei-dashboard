@@ -1,10 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { ErrorNote } from '../../components/ErrorNote';
 import { useTipoffLoader } from '../../hooks/useTipoffLoader';
 import { useAuth } from '../../context/AuthContext';
 import type { Team } from '../../types/database';
+
+interface ClubTrainerRow {
+  id: string;
+  name: string;
+  team_id: string | null;
+}
+
+interface MembershipRow {
+  trainer_id: string;
+  team_id: string;
+}
 
 // Neuer Reiter nur für Vereins-Admins (trainers.is_club_admin): Mannschaften
 // anlegen und pro Mannschaft einen eigenen Trainer-Login dafür erzeugen.
@@ -60,7 +71,7 @@ function CreateTeamForm({ onCreated }: { onCreated: () => void }) {
   );
 }
 
-function AddTrainerForm({ team, onDone }: { team: Team; onDone: () => void }) {
+function AddTrainerForm({ team, onChanged, onClose }: { team: Team; onChanged: () => void; onClose: () => void }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -84,7 +95,7 @@ function AddTrainerForm({ team, onDone }: { team: Team; onDone: () => void }) {
         const row = (attachData as { trainer_name: string }[] | null)?.[0];
         setEmail('');
         setSuccess(`${row?.trainer_name ?? 'Trainer'} ist jetzt auch mit ${team.name} verknüpft.`);
-        onDone();
+        onChanged();
         return;
       }
       if (attachError.message !== 'trainer_not_found') throw attachError;
@@ -114,7 +125,7 @@ function AddTrainerForm({ team, onDone }: { team: Team; onDone: () => void }) {
       setEmail('');
       setPassword('');
       setSuccess('Neuer Trainer-Login angelegt.');
-      onDone();
+      onChanged();
     } catch (err) {
       setError(err instanceof Error && err.message !== 'unknown_error' ? err.message : 'Trainer konnte nicht angelegt werden.');
     } finally {
@@ -131,35 +142,47 @@ function AddTrainerForm({ team, onDone }: { team: Team; onDone: () => void }) {
       className="flex flex-col gap-2 border-t border-to-surface2 px-3.5 py-3"
     >
       <span className="to-data text-[9px] tracking-[0.12em] text-to-text3">TRAINER FÜR {team.name.toUpperCase()}</span>
-      <span className="text-[11px] leading-relaxed text-to-textDisabled">
-        Ist die E-Mail schon ein Trainer-Login im Verein, wird nur diese Mannschaft dazu verknüpft — kein neues Passwort nötig.
-        Sonst Name und Passwort für einen neuen Login ausfüllen.
-      </span>
-      <input
-        className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
-        placeholder="E-Mail"
-        type="email"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-      />
-      <input
-        className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
-        placeholder="Name (nur für neuen Login)"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-      />
-      <input
-        className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
-        placeholder="Passwort (nur für neuen Login, mind. 8 Zeichen)"
-        type="password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
-      <button type="submit" disabled={busy || !email.trim()} className="btn-primary h-10 shrink-0 text-sm">
-        Trainer hinzufügen
-      </button>
+      {!success && (
+        <>
+          <span className="text-[11px] leading-relaxed text-to-textDisabled">
+            Ist die E-Mail schon ein Trainer-Login im Verein, wird nur diese Mannschaft dazu verknüpft — kein neues Passwort
+            nötig. Sonst Name und Passwort für einen neuen Login ausfüllen.
+          </span>
+          <input
+            className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
+            placeholder="E-Mail"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <input
+            className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
+            placeholder="Name (nur für neuen Login)"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <input
+            className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
+            placeholder="Passwort (nur für neuen Login, mind. 8 Zeichen)"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </>
+      )}
+      {success ? (
+        <div className="flex flex-col gap-2 rounded-to-lg border border-to-accent/40 bg-to-accent/10 p-3">
+          <span className="text-[13px] font-medium text-to-accent">{success}</span>
+          <button type="button" onClick={onClose} className="btn-secondary h-9 shrink-0 text-[13px]">
+            Fertig
+          </button>
+        </div>
+      ) : (
+        <button type="submit" disabled={busy || !email.trim()} className="btn-primary h-10 shrink-0 text-sm">
+          Trainer hinzufügen
+        </button>
+      )}
       {error && <span className="text-[12px] text-to-dangerText">{error}</span>}
-      {success && <span className="text-[12px] text-to-accent">{success}</span>}
     </form>
   );
 }
@@ -167,22 +190,50 @@ function AddTrainerForm({ team, onDone }: { team: Team; onDone: () => void }) {
 export function ClubAdmin() {
   const { trainer } = useAuth();
   const [teams, setTeams] = useState<Team[] | null>(null);
+  const [clubTrainers, setClubTrainers] = useState<ClubTrainerRow[]>([]);
+  const [memberships, setMemberships] = useState<MembershipRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [openTeamId, setOpenTeamId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
-    const { data, error: loadError } = await supabase.from('teams').select('*').order('name');
-    if (loadError) {
+    const [teamsRes, trainersRes, membershipsRes] = await Promise.all([
+      supabase.from('teams').select('*').order('name'),
+      supabase.from('trainers').select('id, name, team_id').order('name'),
+      supabase.from('trainer_team_memberships').select('trainer_id, team_id')
+    ]);
+    if (teamsRes.error || trainersRes.error || membershipsRes.error) {
       setError('Mannschaften konnten nicht geladen werden.');
       return;
     }
-    setTeams((data as Team[]) ?? []);
+    setTeams((teamsRes.data as Team[]) ?? []);
+    setClubTrainers((trainersRes.data as ClubTrainerRow[]) ?? []);
+    setMemberships((membershipsRes.data as MembershipRow[]) ?? []);
   }, []);
 
   useEffect(() => {
     load().catch(() => setError('Mannschaften konnten nicht geladen werden.'));
   }, [load]);
+
+  // Pro Mannschaft: eigener Trainer (team_id) + per Mitgliedschaft
+  // zusätzlich zugeordnete — für die Anzeige "wer ist hier schon hinterlegt"
+  // im Verein-Reiter (siehe Rückmeldung: man sah bisher nicht, ob das
+  // Hinzufügen geklappt hat).
+  const trainerNamesByTeam = useMemo(() => {
+    const byId = new Map(clubTrainers.map((t) => [t.id, t.name]));
+    const result = new Map<string, string[]>();
+    for (const t of clubTrainers) {
+      if (!t.team_id) continue;
+      result.set(t.team_id, [...(result.get(t.team_id) ?? []), t.name]);
+    }
+    for (const m of memberships) {
+      const name = byId.get(m.trainer_id);
+      if (!name) continue;
+      const existing = result.get(m.team_id) ?? [];
+      if (!existing.includes(name)) result.set(m.team_id, [...existing, name]);
+    }
+    return result;
+  }, [clubTrainers, memberships]);
 
   const showLoader = useTipoffLoader(!teams);
 
@@ -209,21 +260,31 @@ export function ClubAdmin() {
 
       {teams.length > 0 ? (
         <div className="flex flex-col overflow-hidden rounded-to-2xl border border-to-border bg-to-surface">
-          {teams.map((team) => (
-            <div key={team.id} className="border-t border-to-surface2 first:border-t-0">
-              <button
-                type="button"
-                onClick={() => setOpenTeamId(openTeamId === team.id ? null : team.id)}
-                className="flex min-h-[56px] w-full items-center gap-2.5 px-3.5 py-2.5 text-left"
-              >
-                <span className="truncate text-sm font-semibold -tracking-[0.01em] text-to-text">{team.name}</span>
-                <span className="to-data ml-auto shrink-0 text-[11px] text-to-accent">
-                  {openTeamId === team.id ? 'Schließen' : 'Trainer hinzufügen'}
-                </span>
-              </button>
-              {openTeamId === team.id && <AddTrainerForm team={team} onDone={() => setOpenTeamId(null)} />}
-            </div>
-          ))}
+          {teams.map((team) => {
+            const names = trainerNamesByTeam.get(team.id) ?? [];
+            return (
+              <div key={team.id} className="border-t border-to-surface2 first:border-t-0">
+                <button
+                  type="button"
+                  onClick={() => setOpenTeamId(openTeamId === team.id ? null : team.id)}
+                  className="flex min-h-[56px] w-full items-center gap-2.5 px-3.5 py-2.5 text-left"
+                >
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate text-sm font-semibold -tracking-[0.01em] text-to-text">{team.name}</span>
+                    <span className="truncate text-[11px] text-to-textDisabled">
+                      {names.length > 0 ? names.join(', ') : 'Noch kein Trainer hinterlegt'}
+                    </span>
+                  </span>
+                  <span className="to-data ml-auto shrink-0 text-[11px] text-to-accent">
+                    {openTeamId === team.id ? 'Schließen' : 'Trainer hinzufügen'}
+                  </span>
+                </button>
+                {openTeamId === team.id && (
+                  <AddTrainerForm team={team} onChanged={load} onClose={() => setOpenTeamId(null)} />
+                )}
+              </div>
+            );
+          })}
         </div>
       ) : (
         <div className="flex flex-col items-center gap-1.5 rounded-to-xl border border-dashed border-to-line bg-to-surface p-6 text-center">
