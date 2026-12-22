@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
-import { dayOfMonth, fmtDateShort, fmtDateTimeShort, fmtTime, monthLabel, weekdayBadge } from '../lib/format';
+import { dayOfMonth, fmtDateShort, fmtDateTimeShort, fmtTime, hasKickedOff, monthLabel, weekdayBadge } from '../lib/format';
 import { NextGameSquadCard } from './NextGameSquadCard';
 import { gameResult, type Game, type LeagueStandingRow, type StandingsSyncStatus } from '../types/database';
 
@@ -77,8 +77,16 @@ function GameDetailSheet({ game, onClose }: { game: Game; onClose: () => void })
 // der Design-Übergabe) — ersetzt den bisherigen Spielplan/Tabelle-
 // Umschalter samt der eingeschränkten Vorschauen. Self-contained (eigenes
 // load()), wie die anderen Karten dieser Session.
+// "Gespielt" = Anpfiff erreicht ODER schon finalisiert — dieselbe Definition
+// wie in GamesAdmin.tsx (dort unter demselben Namen): ein Spiel zählt hier
+// unter "Ergebnisse" sobald es stattgefunden haben kann, auch wenn noch
+// niemand das Ergebnis eingetragen hat.
+function isPlayed(g: Game): boolean {
+  return !!g.stats_finalized_at || hasKickedOff(g.game_date, g.game_time);
+}
+
 export function SpielplanTabelle() {
-  const { activeTeamId } = useAuth();
+  const { activeTeamId, role } = useAuth();
   const [tab, setTab] = useState<Tab>('plan');
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,28 +95,21 @@ export function SpielplanTabelle() {
   const load = useCallback(async () => {
     if (!activeTeamId) return;
     setError(null);
-    const today = new Date().toISOString().slice(0, 10);
-    const [upcomingRes, pastRes, eventsRes, standingsRes, syncRes] = await Promise.all([
-      supabase.from('games').select('*').eq('team_id', activeTeamId).gte('game_date', today).is('stats_finalized_at', null).order('game_date').order('game_time'),
-      supabase
-        .from('games')
-        .select('*')
-        .eq('team_id', activeTeamId)
-        .not('stats_finalized_at', 'is', null)
-        .order('game_date', { ascending: false })
-        .order('game_time', { ascending: false }),
+    const [gamesRes, eventsRes, standingsRes, syncRes] = await Promise.all([
+      supabase.from('games').select('*').eq('team_id', activeTeamId).order('game_date').order('game_time'),
       supabase.from('game_stat_events').select('game_id').eq('team_id', activeTeamId),
       supabase.from('league_standings').select('*').eq('team_id', activeTeamId).order('rang'),
       supabase.from('standings_sync_status').select('*').eq('team_id', activeTeamId).maybeSingle()
     ]);
-    if (upcomingRes.error || pastRes.error || eventsRes.error || standingsRes.error) {
+    if (gamesRes.error || eventsRes.error || standingsRes.error) {
       setError('Fehler beim Laden.');
       return;
     }
+    const allGames = (gamesRes.data as Game[]) ?? [];
     const trackedGameIds = new Set(((eventsRes.data as { game_id: string }[] | null) ?? []).map((e) => e.game_id));
     setState({
-      upcoming: (upcomingRes.data as Game[]) ?? [],
-      past: (pastRes.data as Game[]) ?? [],
+      upcoming: allGames.filter((g) => !isPlayed(g)),
+      past: allGames.filter(isPlayed).reverse(),
       trackedGameIds,
       standings: (standingsRes.data as LeagueStandingRow[]) ?? [],
       syncStatus: (syncRes.data as StandingsSyncStatus | null) ?? null
@@ -215,15 +216,16 @@ export function SpielplanTabelle() {
               const result = gameResult(g);
               const win = result === 'sieg';
               const tracked = state.trackedGameIds.has(g.id);
+              const missing = result === null;
               return (
                 <div key={g.id} className="flex flex-col gap-2.5 rounded-to-lg border border-to-border bg-to-surface p-3.5">
                   <div className="flex items-center gap-3">
                     <span
                       className={`to-data flex h-7 w-7 flex-none items-center justify-center rounded-to-sm text-xs font-semibold ${
-                        win ? 'bg-to-accentSoft text-to-accent' : 'bg-to-dangerSoft text-to-dangerText'
+                        missing ? 'bg-to-surface2 text-to-text3' : win ? 'bg-to-accentSoft text-to-accent' : 'bg-to-dangerSoft text-to-dangerText'
                       }`}
                     >
-                      {win ? 'S' : 'N'}
+                      {missing ? '?' : win ? 'S' : 'N'}
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                       <span className="truncate text-[15px] font-semibold -tracking-[0.01em] text-to-text">{g.opponent}</span>
@@ -231,11 +233,27 @@ export function SpielplanTabelle() {
                         {weekdayBadge(g.game_date)} {fmtDateShort(g.game_date)} · {g.is_home ? 'HEIM' : 'AUSWÄRTS'}
                       </span>
                     </span>
-                    <span className="to-number flex-none text-[22px] text-to-text">
-                      {g.final_score_us}:{g.final_score_opponent}
-                    </span>
+                    {missing ? (
+                      <span className="to-data flex-none text-[11px] text-to-text3">OFFEN</span>
+                    ) : (
+                      <span className="to-number flex-none text-[22px] text-to-text">
+                        {g.final_score_us}:{g.final_score_opponent}
+                      </span>
+                    )}
                   </div>
-                  {tracked && (
+                  {missing && role === 'trainer' && (
+                    <Link
+                      to="/admin?tab=games"
+                      className="flex min-h-10 items-center gap-2 border-t border-to-divider pt-2.5 text-[13px] font-semibold text-to-accent"
+                    >
+                      <span className="flex-1">Ergebnis nachtragen</span>
+                      <ChevronRightIcon />
+                    </Link>
+                  )}
+                  {missing && role !== 'trainer' && (
+                    <span className="border-t border-to-divider pt-2.5 text-[13px] text-to-text3">Ergebnis noch nicht eingetragen</span>
+                  )}
+                  {!missing && tracked && (
                     <Link
                       to={`/stats/${g.id}`}
                       className="flex min-h-10 items-center gap-2 border-t border-to-divider pt-2.5 text-[13px] font-semibold text-to-accent"

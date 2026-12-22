@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useScrollResetOnChange } from '../hooks/useScrollResetOnChange';
 import { PlayersAdmin } from './admin/PlayersAdmin';
 import { GamesAdmin } from './admin/GamesAdmin';
@@ -59,7 +60,12 @@ export function Admin() {
     ...(isClubAdmin ? [{ id: 'verein', label: 'Verein' } as const] : [])
   ];
   const defaultTab: TabId = hasOwnTeam ? 'players' : isClubAdmin ? 'verein' : 'players';
-  const [tab, setTab] = useState<TabId>(defaultTab);
+  const [searchParams] = useSearchParams();
+  // Erlaubt Deep-Links auf einen bestimmten Reiter (z. B. "/admin?tab=games"
+  // vom "Ergebnis nachtragen"-Hinweis in SpielplanTabelle.tsx) — ein
+  // ungültiger/nicht verfügbarer Wert wird vom Effekt direkt darunter wieder
+  // auf defaultTab zurückgesetzt, genau wie ein verschwindender Reiter.
+  const [tab, setTab] = useState<TabId>(() => (searchParams.get('tab') as TabId | null) ?? defaultTab);
 
   useScrollResetOnChange(tab);
 
