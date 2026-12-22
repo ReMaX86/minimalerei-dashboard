@@ -285,16 +285,18 @@ async function getTeamTrainerAuthUserIds(supabase: SupabaseClient, teamId: strin
   const { data: team } = await withRetry(() => supabase.from('teams').select('club_id').eq('id', teamId).maybeSingle());
   const clubId = (team as { club_id: string } | null)?.club_id ?? null;
 
-  const [teamTrainersRes, clubAdminsRes] = await Promise.all([
+  const [teamTrainersRes, clubAdminsRes, membershipsRes] = await Promise.all([
     withRetry(() => supabase.from('trainers').select('id').eq('team_id', teamId)),
     clubId
       ? withRetry(() => supabase.from('trainers').select('id').eq('club_id', clubId).eq('is_club_admin', true))
-      : Promise.resolve({ data: [] as { id: string }[], error: null })
+      : Promise.resolve({ data: [] as { id: string }[], error: null }),
+    withRetry(() => supabase.from('trainer_team_memberships').select('trainer_id').eq('team_id', teamId))
   ]);
 
   const ids = [
     ...(((teamTrainersRes.data as { id: string }[] | null) ?? []).map((t) => t.id)),
-    ...(((clubAdminsRes.data as { id: string }[] | null) ?? []).map((t) => t.id))
+    ...(((clubAdminsRes.data as { id: string }[] | null) ?? []).map((t) => t.id)),
+    ...(((membershipsRes.data as { trainer_id: string }[] | null) ?? []).map((m) => m.trainer_id))
   ];
   return [...new Set(ids)];
 }
