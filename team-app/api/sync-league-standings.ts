@@ -49,6 +49,21 @@ function normalizeTeamKey(name: string): string {
   return name.replace(/[^a-zA-Z]/g, '').toLowerCase();
 }
 
+// Nur für die Fehlersuche am "no_rows_parsed"-Fall (siehe Kommentar oben):
+// zeigt, wie viele Tabellen die Seite tatsächlich enthält und was in deren
+// erster Zeile steht, damit sich parseStandings() ohne Netzwerkzugriff aus
+// der Entwicklungsumgebung heraus anhand echter Antworten nachschärfen lässt.
+function debugTables(html: string): { tableCount: number; iframeCount: number; samples: string[] } {
+  const $ = cheerio.load(html);
+  const samples: string[] = [];
+  $('table').each((i, tbl) => {
+    if (i >= 10) return;
+    const texts = $(tbl).find('tr').first().children('td, th').map((__, el) => $(el).text().trim()).get();
+    samples.push(`#${i} (${texts.length} Zellen): ${texts.join(' | ')}`.slice(0, 300));
+  });
+  return { tableCount: $('table').length, iframeCount: $('iframe').length, samples };
+}
+
 function parseStandings(html: string): ParsedRow[] {
   const $ = cheerio.load(html);
   let headerCells: ReturnType<typeof $> | null = null;
@@ -134,7 +149,11 @@ function parseStandings(html: string): ParsedRow[] {
 async function syncTeam(
   supabase: SupabaseClient,
   teamId: string
-): Promise<{ ok: true; updated: number; ligaId: string } | { ok: true; skipped: string } | { ok: false; status: number; error: string; details?: string }> {
+): Promise<
+  | { ok: true; updated: number; ligaId: string }
+  | { ok: true; skipped: string; diag: ReturnType<typeof debugTables> }
+  | { ok: false; status: number; error: string; details?: string }
+> {
   // Liga-ID kommt seit Migration 0066 aus der Datenbank (im Adminbereich
   // editierbar) statt aus der Vercel-Env-Var DBB_LIGA_ID — die Env-Var
   // bleibt nur als Fallback, falls die Sync-Status-Zeile unerwartet fehlt.
@@ -173,8 +192,9 @@ async function syncTeam(
 
   const rows = parseStandings(html);
   if (rows.length === 0) {
+    const diag = debugTables(html);
     await fail('Keine Zeilen aus der DBB-Seite geparst.');
-    return { ok: true, skipped: 'no_rows_parsed' };
+    return { ok: true, skipped: 'no_rows_parsed', diag };
   }
 
   const { error: deleteError } = await supabase.from('league_standings').delete().eq('team_id', teamId);
@@ -265,7 +285,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       res.status(result.status).json({ error: result.error, details: result.details });
       return;
     }
-    res.status(200).json('skipped' in result ? { skipped: result.skipped } : { updated: result.updated, ligaId: result.ligaId });
+    res.status(200).json('skipped' in result ? { skipped: result.skipped, diag: result.diag } : { updated: result.updated, ligaId: result.ligaId });
     return;
   }
 

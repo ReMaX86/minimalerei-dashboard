@@ -756,7 +756,11 @@ export function FeatureFlagsAdmin() {
       if (!response.ok) {
         setLigaMessage(`Fehlgeschlagen: ${body.error ?? response.statusText}`);
       } else if (body.skipped) {
-        setLigaMessage('Sync lief durch, aber die DBB-Seite lieferte keine erkennbaren Tabellenzeilen.');
+        setLigaMessage(
+          `Sync lief durch, aber die DBB-Seite lieferte keine erkennbaren Tabellenzeilen.${
+            body.diag ? ` [DEBUG] ${JSON.stringify(body.diag)}` : ''
+          }`
+        );
       } else {
         setLigaMessage(`Aktualisiert: ${body.updated} Teams (Liga ${body.ligaId}).`);
       }
