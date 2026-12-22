@@ -138,8 +138,8 @@ export function AbsenceCard({ onChange }: { onChange?: () => void } = {}) {
     const today = localTodayIso();
     const [absencesRes, trainingsRes, overridesRes] = await Promise.all([
       supabase.from('player_absences').select('*').eq('player_id', player.id).gte('end_date', today).order('start_date'),
-      supabase.from('trainings').select('*'),
-      supabase.from('training_overrides').select('*').gte('end_date', today)
+      supabase.from('trainings').select('*').eq('team_id', player.team_id),
+      supabase.from('training_overrides').select('*').eq('team_id', player.team_id).gte('end_date', today)
     ]);
     if (absencesRes.error || trainingsRes.error || overridesRes.error) {
       setError('Fehler beim Laden deiner Abwesenheiten.');

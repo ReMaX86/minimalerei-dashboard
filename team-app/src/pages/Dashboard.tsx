@@ -132,7 +132,7 @@ function announcementCheckButtonClass(kind: AnnouncementKind): string {
 }
 
 export function Dashboard() {
-  const { role, player, isAdmin } = useAuth();
+  const { role, player, isAdmin, activeTeamId } = useAuth();
   const { flags } = useFeatureFlags();
   const { status: pushStatus, refresh: refreshPushStatus } = usePushStatus();
   const [data, setData] = useState<DashboardData | null>(null);
@@ -154,6 +154,7 @@ export function Dashboard() {
     let cancelled = false;
 
     async function load() {
+      if (!activeTeamId) return;
       setError(null);
       const today = localTodayIso();
 
@@ -161,20 +162,21 @@ export function Dashboard() {
         supabase
           .from('games')
           .select('*')
+          .eq('team_id', activeTeamId)
           .gte('game_date', today)
           .is('stats_finalized_at', null)
           .order('game_date')
           .order('game_time')
           .limit(1)
           .maybeSingle(),
-        supabase.from('trikot_sets').select('*').order('id'),
-        supabase.from('trikot_wash_log').select('*'),
-        supabase.from('players').select('*').eq('is_active', true),
+        supabase.from('trikot_sets').select('*').eq('team_id', activeTeamId).order('id'),
+        supabase.from('trikot_wash_log').select('*').eq('team_id', activeTeamId),
+        supabase.from('players').select('*').eq('team_id', activeTeamId).eq('is_active', true),
         flags.announcements
-          ? supabase.from('announcements').select('*').order('created_at', { ascending: false }).limit(20)
+          ? supabase.from('announcements').select('*').eq('team_id', activeTeamId).order('created_at', { ascending: false }).limit(20)
           : Promise.resolve({ data: [] as Announcement[], error: null }),
         flags.announcements
-          ? supabase.from('announcement_reads').select('*')
+          ? supabase.from('announcement_reads').select('*').eq('team_id', activeTeamId)
           : Promise.resolve({ data: [] as AnnouncementReadRow[], error: null })
       ]);
       const trikotWashLog = (trikotWashRes.data as TrikotWashLogRow[]) ?? [];
@@ -317,8 +319,8 @@ export function Dashboard() {
 
           let trainingReminder: Parameters<typeof computeReminders>[3] = null;
           const [{ data: trainingRows }, { data: overrideRows }] = await Promise.all([
-            supabase.from('trainings').select('*'),
-            supabase.from('training_overrides').select('*').gte('end_date', today)
+            supabase.from('trainings').select('*').eq('team_id', activeTeamId),
+            supabase.from('training_overrides').select('*').eq('team_id', activeTeamId).gte('end_date', today)
           ]);
           const nextOcc = nextTrainingOccurrences(
             (trainingRows as Training[]) ?? [],
@@ -379,6 +381,7 @@ export function Dashboard() {
               const { data: pastGameRow } = await supabase
                 .from('games')
                 .select('*')
+                .eq('team_id', activeTeamId)
                 .lte('game_date', today)
                 .order('game_date', { ascending: false })
                 .limit(1)
@@ -424,6 +427,7 @@ export function Dashboard() {
         const { data: absenceRows } = await supabase
           .from('player_absences')
           .select('*')
+          .eq('team_id', activeTeamId)
           .gte('end_date', today)
           .order('start_date')
           .limit(10);
@@ -508,6 +512,7 @@ export function Dashboard() {
         const { data: candidateRows } = await supabase
           .from('games')
           .select('*')
+          .eq('team_id', activeTeamId)
           .lte('game_date', today)
           .order('game_date', { ascending: false })
           .order('game_time', { ascending: false })
@@ -531,6 +536,7 @@ export function Dashboard() {
         const { data: recentRows } = await supabase
           .from('games')
           .select('*')
+          .eq('team_id', activeTeamId)
           .not('stats_finalized_at', 'is', null)
           .order('game_date', { ascending: false })
           .limit(5);
@@ -613,6 +619,7 @@ export function Dashboard() {
     role,
     player,
     isAdmin,
+    activeTeamId,
     flags.announcements,
     flags.carpool,
     flags.absences,

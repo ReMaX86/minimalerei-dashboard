@@ -52,7 +52,7 @@ const CHEVRON = (
 // Daten selbst statt sie von PlayerProfiles.tsx als Props zu bekommen,
 // gleiche Konvention wie PlayerProfileSheet.tsx.
 export function BestenlisteBoard() {
-  const { player: me } = useAuth();
+  const { player: me, activeTeamId } = useAuth();
   const [players, setPlayers] = useState<Player[] | null>(null);
   const [events, setEvents] = useState<GameStatEvent[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,10 +61,11 @@ export function BestenlisteBoard() {
   const catsRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
     const [playersRes, eventsRes] = await Promise.all([
-      supabase.from('players').select('*').eq('is_active', true).order('name'),
-      supabase.from('game_stat_events').select('*')
+      supabase.from('players').select('*').eq('team_id', activeTeamId).eq('is_active', true).order('name'),
+      supabase.from('game_stat_events').select('*').eq('team_id', activeTeamId)
     ]);
     if (playersRes.error || eventsRes.error) {
       setError('Fehler beim Laden der Bestenliste.');
@@ -72,7 +73,7 @@ export function BestenlisteBoard() {
     }
     setPlayers((playersRes.data as Player[]) ?? []);
     setEvents((eventsRes.data as GameStatEvent[]) ?? []);
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     load();

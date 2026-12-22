@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../context/AuthContext';
 import { dayOfMonth, fmtDateShort, fmtDateTimeShort, fmtTime, monthLabel, weekdayBadge } from '../lib/format';
 import { NextGameSquadCard } from './NextGameSquadCard';
 import { gameResult, type Game, type LeagueStandingRow, type StandingsSyncStatus } from '../types/database';
@@ -77,25 +78,28 @@ function GameDetailSheet({ game, onClose }: { game: Game; onClose: () => void })
 // Umschalter samt der eingeschränkten Vorschauen. Self-contained (eigenes
 // load()), wie die anderen Karten dieser Session.
 export function SpielplanTabelle() {
+  const { activeTeamId } = useAuth();
   const [tab, setTab] = useState<Tab>('plan');
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openGame, setOpenGame] = useState<Game | null>(null);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
     const today = new Date().toISOString().slice(0, 10);
     const [upcomingRes, pastRes, eventsRes, standingsRes, syncRes] = await Promise.all([
-      supabase.from('games').select('*').gte('game_date', today).is('stats_finalized_at', null).order('game_date').order('game_time'),
+      supabase.from('games').select('*').eq('team_id', activeTeamId).gte('game_date', today).is('stats_finalized_at', null).order('game_date').order('game_time'),
       supabase
         .from('games')
         .select('*')
+        .eq('team_id', activeTeamId)
         .not('stats_finalized_at', 'is', null)
         .order('game_date', { ascending: false })
         .order('game_time', { ascending: false }),
-      supabase.from('game_stat_events').select('game_id'),
-      supabase.from('league_standings').select('*').order('rang'),
-      supabase.from('standings_sync_status').select('*').eq('id', 1).maybeSingle()
+      supabase.from('game_stat_events').select('game_id').eq('team_id', activeTeamId),
+      supabase.from('league_standings').select('*').eq('team_id', activeTeamId).order('rang'),
+      supabase.from('standings_sync_status').select('*').eq('team_id', activeTeamId).maybeSingle()
     ]);
     if (upcomingRes.error || pastRes.error || eventsRes.error || standingsRes.error) {
       setError('Fehler beim Laden.');
@@ -109,7 +113,7 @@ export function SpielplanTabelle() {
       standings: (standingsRes.data as LeagueStandingRow[]) ?? [],
       syncStatus: (syncRes.data as StandingsSyncStatus | null) ?? null
     });
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden.'));

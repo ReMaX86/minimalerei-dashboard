@@ -122,7 +122,7 @@ function KitSwatch({ setId, size }: { setId: TrikotSetId; size: number }) {
 }
 
 export function Trikots() {
-  const { player, isAdmin } = useAuth();
+  const { player, isAdmin, activeTeamId } = useAuth();
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -139,19 +139,20 @@ export function Trikots() {
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
     const today = new Date().toISOString().slice(0, 10);
 
     const [gameRes, pastGameRes, playersRes, setsRes, washRes, transferRes, adjustmentRes, handoverRes, askRes] = await Promise.all([
-      supabase.from('games').select('*').gte('game_date', today).order('game_date').order('game_time').limit(1).maybeSingle(),
-      supabase.from('games').select('*').lt('game_date', today).order('game_date', { ascending: false }).order('game_time', { ascending: false }).limit(1).maybeSingle(),
-      supabase.from('players').select('*').eq('is_active', true),
-      supabase.from('trikot_sets').select('*').order('id'),
-      supabase.from('trikot_wash_log').select('*').order('created_at', { ascending: false }),
-      supabase.from('trikot_transfer_log').select('*').order('created_at', { ascending: false }),
-      supabase.from('trikot_wash_adjustment_log').select('*').order('created_at', { ascending: false }),
-      supabase.from('trikot_handover_log').select('*').order('created_at', { ascending: false }),
-      supabase.from('trikot_ask_resolutions').select('*')
+      supabase.from('games').select('*').eq('team_id', activeTeamId).gte('game_date', today).order('game_date').order('game_time').limit(1).maybeSingle(),
+      supabase.from('games').select('*').eq('team_id', activeTeamId).lt('game_date', today).order('game_date', { ascending: false }).order('game_time', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('players').select('*').eq('team_id', activeTeamId).eq('is_active', true),
+      supabase.from('trikot_sets').select('*').eq('team_id', activeTeamId).order('id'),
+      supabase.from('trikot_wash_log').select('*').eq('team_id', activeTeamId).order('created_at', { ascending: false }),
+      supabase.from('trikot_transfer_log').select('*').eq('team_id', activeTeamId).order('created_at', { ascending: false }),
+      supabase.from('trikot_wash_adjustment_log').select('*').eq('team_id', activeTeamId).order('created_at', { ascending: false }),
+      supabase.from('trikot_handover_log').select('*').eq('team_id', activeTeamId).order('created_at', { ascending: false }),
+      supabase.from('trikot_ask_resolutions').select('*').eq('team_id', activeTeamId)
     ]);
 
     if (
@@ -194,7 +195,7 @@ export function Trikots() {
       handoverLog: (handoverRes.data as TrikotHandoverLogRow[]) ?? [],
       askResolutions: (askRes.data as TrikotAskResolutionRow[]) ?? []
     });
-  }, []);
+  }, [activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden der Trikot-Daten.'));
@@ -240,7 +241,8 @@ export function Trikots() {
         p_set_id: target.setId,
         p_player_id: playerId,
         p_game_id: target.gameId,
-        p_suggested_player_id: suggestedPlayerId
+        p_suggested_player_id: suggestedPlayerId,
+        p_team_id: activeTeamId
       });
       if (rpcError) throw rpcError;
       setPickingAlternate(false);
@@ -256,7 +258,11 @@ export function Trikots() {
     setTransferBusy(true);
     setError(null);
     try {
-      const { error: rpcError } = await supabase.rpc('transfer_trikot_set', { p_set_id: setId, p_to_player_id: toPlayerId });
+      const { error: rpcError } = await supabase.rpc('transfer_trikot_set', {
+        p_set_id: setId,
+        p_to_player_id: toPlayerId,
+        p_team_id: activeTeamId
+      });
       if (rpcError) throw rpcError;
       setHandoverSetId(null);
       await load();
@@ -275,7 +281,8 @@ export function Trikots() {
       const { error: rpcError } = await supabase.rpc('resolve_trikot_ask_no', {
         p_game_id: state!.pastGame.id,
         p_set_id: pastNeededSet,
-        p_to_player_id: toPlayerId
+        p_to_player_id: toPlayerId,
+        p_team_id: activeTeamId
       });
       if (rpcError) throw rpcError;
       setAskPicking(false);

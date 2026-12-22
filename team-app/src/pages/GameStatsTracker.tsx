@@ -394,7 +394,7 @@ function CourtAvatar({ player, number, points, fouls }: { player: Player; number
 export function GameStatsTracker() {
   const { gameId } = useParams<{ gameId: string }>();
   const navigate = useNavigate();
-  const { isAdmin, trainer, player, viewer } = useAuth();
+  const { isAdmin, trainer, player, viewer, activeTeamId } = useAuth();
   const myName = trainer?.name ?? player?.name ?? viewer?.name ?? 'Unbekannt';
 
   const [game, setGame] = useState<Game | null>(null);
@@ -473,7 +473,7 @@ export function GameStatsTracker() {
   const loadPlayersAndEvents = useCallback(async () => {
     if (!gameId) return;
     const [playersRes, eventsRes, squadRes, courtRes, numbersRes, lineupLogRes] = await Promise.all([
-      supabase.from('players').select('*').eq('is_active', true).order('name'),
+      supabase.from('players').select('*').eq('team_id', activeTeamId).eq('is_active', true).order('name'),
       supabase.from('game_stat_events').select('*').eq('game_id', gameId).order('created_at'),
       supabase.from('game_squad').select('player_id').eq('game_id', gameId).eq('is_selected', true),
       supabase.from('game_court_state').select('*').eq('game_id', gameId).maybeSingle(),
@@ -490,7 +490,7 @@ export function GameStatsTracker() {
         ((numbersRes.data as Pick<GamePlayerNumber, 'player_id' | 'number'>[]) ?? []).map((r) => [r.player_id, r.number])
       )
     );
-  }, [gameId]);
+  }, [gameId, activeTeamId]);
 
   const persistOnCourt = useCallback(
     (next: string[]) => {

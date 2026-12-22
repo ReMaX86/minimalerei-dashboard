@@ -244,6 +244,7 @@ export interface Viewer {
 
 export interface Game {
   id: string;
+  team_id: string;
   game_date: string;
   game_time: string;
   opponent: string;

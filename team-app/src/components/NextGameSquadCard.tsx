@@ -133,7 +133,7 @@ function statusFor(row: GameSquadRow | undefined, absence: PlayerAbsence | undef
 // Spiel aus dem Spielplan-Reiter (Element 10) geöffnet wird, nicht nur für
 // den wirklich nächsten Spieltag — "NÄCHSTER SPIELTAG" wäre dort falsch.
 export function NextGameSquadCard({ game, label = 'NÄCHSTER SPIELTAG' }: { game: Game; label?: string }) {
-  const { role, isAdmin, player } = useAuth();
+  const { role, isAdmin, player, activeTeamId } = useAuth();
   const { flags } = useFeatureFlags();
   const [searchParams] = useSearchParams();
   const [state, setState] = useState<State | null>(null);
@@ -168,9 +168,9 @@ export function NextGameSquadCard({ game, label = 'NÄCHSTER SPIELTAG' }: { game
     setError(null);
     const [squadRes, playersRes, absencesRes] = await Promise.all([
       supabase.from('game_squad').select('*').eq('game_id', game.id),
-      supabase.from('players').select('*').eq('is_active', true),
+      supabase.from('players').select('*').eq('team_id', activeTeamId).eq('is_active', true),
       flags.absences
-        ? supabase.from('player_absences').select('*').lte('start_date', game.game_date).gte('end_date', game.game_date)
+        ? supabase.from('player_absences').select('*').eq('team_id', activeTeamId).lte('start_date', game.game_date).gte('end_date', game.game_date)
         : Promise.resolve({ data: [] as PlayerAbsence[], error: null })
     ]);
     if (squadRes.error || playersRes.error || absencesRes.error) {
@@ -182,7 +182,7 @@ export function NextGameSquadCard({ game, label = 'NÄCHSTER SPIELTAG' }: { game
       players: ((playersRes.data as Player[]) ?? []).sort((a, b) => a.name.localeCompare(b.name, 'de')),
       absences: (absencesRes.data as PlayerAbsence[]) ?? []
     });
-  }, [game.id, game.game_date, flags.absences]);
+  }, [game.id, game.game_date, flags.absences, activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden des Kaders.'));

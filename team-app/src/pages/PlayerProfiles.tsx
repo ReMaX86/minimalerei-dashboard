@@ -39,7 +39,7 @@ const GRID_POSITION: Record<PlayerPosition, string> = {
 };
 
 export function PlayerProfiles() {
-  const { role, player: me } = useAuth();
+  const { role, player: me, activeTeamId } = useAuth();
   const { flags } = useFeatureFlags();
   const [players, setPlayers] = useState<Player[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,10 +51,12 @@ export function PlayerProfiles() {
   const [readAnnouncements, setReadAnnouncements] = useState<{ announcement: Announcement; readAt: string }[] | null>(null);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
     const { data, error: loadError } = await supabase
       .from('players')
       .select('*')
+      .eq('team_id', activeTeamId)
       .eq('is_active', true)
       .order('name');
     if (loadError) {
@@ -78,7 +80,7 @@ export function PlayerProfiles() {
         setReadAnnouncements([]);
       }
     }
-  }, [role, me]);
+  }, [role, me, activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden der Spielerprofile.'));

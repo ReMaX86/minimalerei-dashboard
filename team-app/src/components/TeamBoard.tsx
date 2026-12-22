@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
+import { useAuth } from '../context/AuthContext';
 import { fmtDateShort, fmtTime, shortPlayerName } from '../lib/format';
 import { weekdayIndex } from '../lib/weekdays';
 import type { OfficiatingGame, OfficiatingTask, OfficiatingTaskType, Player, PlayerAbsence, Training, TrikotSet } from '../types/database';
@@ -97,14 +98,16 @@ export function TeamBoard({
   trikotSets: TrikotSet[];
   players: Record<string, Player>;
 }) {
+  const { activeTeamId } = useAuth();
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [soonOpen, setSoonOpen] = useState(false);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
     const today = localTodayIso();
-    const trainingsPromise = supabase.from('trainings').select('*');
+    const trainingsPromise = supabase.from('trainings').select('*').eq('team_id', activeTeamId);
     // Nächster Kampfgericht-Termin, bei dem UNSER Team mindestens eine Rolle
     // stellt — anders als data.trainerNextOfficiatingGame (Dashboard.tsx),
     // das schlicht den chronologisch nächsten Vereins-Termin nimmt, auch
@@ -151,7 +154,7 @@ export function TeamBoard({
         .sort((a, b) => weekdayIndex(a.weekday!) - weekdayIndex(b.weekday!) || a.start_time.localeCompare(b.start_time)),
       duty
     });
-  }, [showDuty]);
+  }, [showDuty, activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden der Teaminformationen.'));

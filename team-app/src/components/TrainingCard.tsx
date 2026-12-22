@@ -77,7 +77,7 @@ function ChevronIcon({ open, className }: { open: boolean; className?: string })
 }
 
 export function TrainingCard({ refreshKey, onChange }: { refreshKey?: number; onChange?: () => void } = {}) {
-  const { role, player, isAdmin } = useAuth();
+  const { role, player, isAdmin, activeTeamId } = useAuth();
   const { flags } = useFeatureFlags();
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -91,14 +91,15 @@ export function TrainingCard({ refreshKey, onChange }: { refreshKey?: number; on
   const [actionBusy, setActionBusy] = useState(false);
 
   const load = useCallback(async () => {
+    if (!activeTeamId) return;
     setError(null);
     const today = new Date().toISOString().slice(0, 10);
     const [trainingsRes, overridesRes, playersRes, absencesRes] = await Promise.all([
-      supabase.from('trainings').select('*'),
-      supabase.from('training_overrides').select('*').gte('end_date', today),
-      supabase.from('players').select('*').eq('is_active', true),
+      supabase.from('trainings').select('*').eq('team_id', activeTeamId),
+      supabase.from('training_overrides').select('*').eq('team_id', activeTeamId).gte('end_date', today),
+      supabase.from('players').select('*').eq('team_id', activeTeamId).eq('is_active', true),
       flags.absences
-        ? supabase.from('player_absences').select('*').gte('end_date', today)
+        ? supabase.from('player_absences').select('*').eq('team_id', activeTeamId).gte('end_date', today)
         : Promise.resolve({ data: [] as PlayerAbsence[], error: null })
     ]);
     if (trainingsRes.error || overridesRes.error || playersRes.error) {
@@ -141,7 +142,7 @@ export function TrainingCard({ refreshKey, onChange }: { refreshKey?: number; on
     // refreshKey wird hier nicht gelesen — löst nur ein Neuladen aus, wenn
     // AbsenceCard (Geschwister-Komponente auf dem Dashboard) eine
     // Abwesenheit ändert, die hier den Urlaub-Zustand mitbestimmt.
-  }, [flags.absences, refreshKey]);
+  }, [flags.absences, refreshKey, activeTeamId]);
 
   useEffect(() => {
     load().catch(() => setError('Fehler beim Laden der Trainingszeiten.'));
@@ -207,7 +208,8 @@ export function TrainingCard({ refreshKey, onChange }: { refreshKey?: number; on
         start_date: occ.date,
         end_date: occ.date,
         mode: 'cancelled',
-        note: note.trim() || null
+        note: note.trim() || null,
+        team_id: activeTeamId
       });
       if (insertError) throw insertError;
       setCancelSheetOcc(null);
