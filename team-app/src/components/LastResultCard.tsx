@@ -138,11 +138,11 @@ export function LastResultCard({
         )}
       </div>
 
-      <div className="flex items-center gap-3 border-t border-to-border pt-3.5">
-        <span className={`to-label whitespace-nowrap ${streak ? (streak.accent ? '!text-to-accent' : '!text-to-dangerText') : ''}`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-to-border pt-3.5">
+        <span className={`to-label shrink-0 whitespace-nowrap ${streak ? (streak.accent ? '!text-to-accent' : '!text-to-dangerText') : ''}`}>
           {streak ? streak.label : 'LETZTE 5'}
         </span>
-        <span className="flex flex-1 gap-1.5">
+        <span className="flex flex-1 min-w-[142px] gap-1.5">
           {chips.map((c, i) => (
             <span
               key={i}
@@ -154,7 +154,7 @@ export function LastResultCard({
             </span>
           ))}
         </span>
-        {!streak && <span className="whitespace-nowrap text-[13px] text-to-text2">{record}</span>}
+        {!streak && <span className="shrink-0 whitespace-nowrap text-[13px] text-to-text2">{record}</span>}
       </div>
 
       {!hasScore ? (

@@ -16,10 +16,12 @@
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
+    overflow-x: hidden;
   }
   body {
     @apply bg-to-bg text-to-text antialiased;
     font-family: var(--to-font-body), system-ui, sans-serif;
+    overflow-x: hidden;
   }
   ::selection {
     @apply bg-to-accent text-to-onAccent;
