@@ -553,7 +553,8 @@ export function FeatureFlagsAdmin() {
             </button>
           </div>
           <p className="text-[11px] leading-relaxed text-to-textDisabled">
-            Steht in der URL der DBB-Tabellenseite: …&amp;liga_id=<strong>12345</strong>
+            Nicht die Liganr. aus der Ligen-Übersicht, sondern die liga_id aus der URL, wenn du die Tabelle
+            dieser Liga selbst öffnest: …&amp;liga_id=<strong>12345</strong>
           </p>
         </div>
 
@@ -756,11 +757,7 @@ export function FeatureFlagsAdmin() {
       if (!response.ok) {
         setLigaMessage(`Fehlgeschlagen: ${body.error ?? response.statusText}`);
       } else if (body.skipped) {
-        setLigaMessage(
-          `Sync lief durch, aber die DBB-Seite lieferte keine erkennbaren Tabellenzeilen.${
-            body.diag ? ` [DEBUG] ${JSON.stringify(body.diag)}` : ''
-          }`
-        );
+        setLigaMessage('Sync lief durch, aber die DBB-Seite lieferte keine erkennbaren Tabellenzeilen.');
       } else {
         setLigaMessage(`Aktualisiert: ${body.updated} Teams (Liga ${body.ligaId}).`);
       }
