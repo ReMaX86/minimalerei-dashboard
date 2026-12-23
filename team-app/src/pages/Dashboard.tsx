@@ -86,6 +86,13 @@ interface DashboardData {
   declinedNames: string[];
   reminders: ReminderItem[];
   activeStatsHolder: string | null;
+  // Ob überhaupt schon (irgendwann) getrackt wurde, unabhängig davon, ob der
+  // Heartbeat gerade frisch ist — siehe NextGameCard.tsx: die Live-Ansicht
+  // soll stehen bleiben, auch wenn der Tracker kurz die App in den
+  // Hintergrund legt (Heartbeat dann >30s alt, activeStatsHolder also null),
+  // vor allem vor der offiziellen Anpfiffzeit, wo sonst gar kein anderes
+  // Signal mehr übrig bliebe, das "live" auf true hält.
+  hasTrackingSession: boolean;
   lastScoreEvent: { team: 'us' | 'opponent'; playerId: string | null; points: number } | null;
   liveScore: { us: number; opponent: number } | null;
   liveQuarter: number | null;
@@ -442,6 +449,7 @@ export function Dashboard() {
       // (Browser einfach zugemacht statt sauber verlassen) die Übernahme-
       // Kachel dauerhaft an Stelle des großen Start-Buttons anzeigen.
       let activeStatsHolder: string | null = null;
+      let hasTrackingSession = false;
       let lastScoreEvent: DashboardData['lastScoreEvent'] = null;
       let liveScore: DashboardData['liveScore'] = null;
       let liveQuarter: number | null = null;
@@ -451,6 +459,7 @@ export function Dashboard() {
           .select('holder_name, last_heartbeat')
           .eq('game_id', nextGame.id)
           .maybeSingle();
+        hasTrackingSession = !!sessionRow;
         if (sessionRow && Date.now() - new Date(sessionRow.last_heartbeat).getTime() < 30_000) {
           activeStatsHolder = sessionRow.holder_name;
         }
@@ -604,6 +613,7 @@ export function Dashboard() {
         reminders,
         declinedNames,
         activeStatsHolder,
+        hasTrackingSession,
         lastScoreEvent,
         liveScore,
         liveQuarter
@@ -666,6 +676,7 @@ export function Dashboard() {
         .limit(1)
         .maybeSingle()
     ]);
+    const hasTrackingSession = !!sessionRes.data;
     const holder =
       sessionRes.data && Date.now() - new Date(sessionRes.data.last_heartbeat).getTime() < 30_000
         ? sessionRes.data.holder_name
@@ -727,6 +738,7 @@ export function Dashboard() {
               stats_corrected_at: correctedAt ?? prev.nextGame.stats_corrected_at
             },
             activeStatsHolder: holder,
+            hasTrackingSession,
             lastScoreEvent,
             liveScore,
             liveQuarter
@@ -929,6 +941,7 @@ export function Dashboard() {
           squadCount={data.squadCount}
           showTracking={flags.stats && !data.nextGame.stats_finalized_at}
           activeStatsHolder={data.activeStatsHolder}
+          hasTrackingSession={data.hasTrackingSession}
           liveScore={data.liveScore}
           liveQuarter={data.liveQuarter}
           correctedBadge={correctedBadge}

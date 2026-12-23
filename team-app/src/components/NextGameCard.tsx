@@ -114,6 +114,7 @@ export function NextGameCard({
   squadCount,
   showTracking,
   activeStatsHolder,
+  hasTrackingSession,
   liveScore,
   liveQuarter,
   correctedBadge,
@@ -130,6 +131,10 @@ export function NextGameCard({
   squadCount: number | null;
   showTracking: boolean;
   activeStatsHolder: string | null;
+  // Ob schon (irgendwann) getrackt wurde — anders als activeStatsHolder
+  // NICHT an einen frischen Heartbeat gekoppelt, siehe Verwendung bei `live`
+  // unten.
+  hasTrackingSession: boolean;
   liveScore: { us: number; opponent: number } | null;
   liveQuarter: number | null;
   // Element 26 §5: kurzer Hinweis, wenn sich der Live-Stand gerade durch
@@ -156,8 +161,14 @@ export function NextGameCard({
   // Angabe, und wer schon tracked, hat faktisch schon angepfiffen (siehe
   // "wieso sehe ich kein Live-Ticker, obwohl getrackt wird" — vorher zeigte
   // die Karte bis zur geplanten Uhrzeit weiter "trackt gerade" +
-  // "Tracking übernehmen" statt der Anzeigetafel).
-  const live = showTracking && isMatchday && (kickedOff || !!activeStatsHolder);
+  // "Tracking übernehmen" statt der Anzeigetafel). hasTrackingSession statt
+  // activeStatsHolder: activeStatsHolder gilt schon nach 30s ohne Heartbeat
+  // als "niemand trackt" (z. B. Tracker legt das Handy kurz in den
+  // Hintergrund) — vor der geplanten Anpfiffzeit (kickedOff dann noch
+  // false) kippte die Karte dadurch sofort zurück auf die Vor-Anpfiff-
+  // Ansicht, obwohl weiterhin getrackt wird. hasTrackingSession bleibt
+  // stehen, solange die Session nicht sauber beendet oder zurückgesetzt wurde.
+  const live = showTracking && isMatchday && (kickedOff || hasTrackingSession);
   const matchdayPreKickoff = showTracking && isMatchday && !live;
 
   const isPending = !game.squad_published;
