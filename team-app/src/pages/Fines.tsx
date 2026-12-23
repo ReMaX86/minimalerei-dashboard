@@ -309,6 +309,19 @@ export function Fines() {
     }
   }
 
+  async function deleteFine(fineId: string) {
+    setBusyId(fineId);
+    try {
+      const { error: rpcError } = await supabase.rpc('delete_fine_assignment', { p_fine_id: fineId });
+      if (rpcError) throw rpcError;
+      await load();
+    } catch {
+      setError('Strafe konnte nicht gelöscht werden.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   const playersById = new Map(players.map((p) => [p.id, p]));
   const open = assignments.filter((a) => !a.paid_at);
   const paid = assignments.filter((a) => a.paid_at);
@@ -388,15 +401,26 @@ export function Fines() {
                           </div>
                           <span className="to-data shrink-0 text-[13px] text-to-text2">{fmtEuro(Number(r.amount))}</span>
                           {isAdmin && (
-                            <button
-                              type="button"
-                              disabled={busyId !== null}
-                              onClick={() => markPaid(r.id)}
-                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-to-surface2 text-to-text2 disabled:opacity-40"
-                              aria-label="Als bezahlt markieren"
-                            >
-                              <CheckIcon />
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyId !== null}
+                                onClick={() => markPaid(r.id)}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-to-surface2 text-to-text2 disabled:opacity-40"
+                                aria-label="Als bezahlt markieren"
+                              >
+                                <CheckIcon />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyId !== null}
+                                onClick={() => deleteFine(r.id)}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center text-to-text3 disabled:opacity-40"
+                                aria-label="Strafe löschen"
+                              >
+                                <TrashIcon />
+                              </button>
+                            </>
                           )}
                         </div>
                       ))}
@@ -425,8 +449,19 @@ export function Fines() {
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-0.5">
                         <span className="to-data text-[13px] text-to-text2">{fmtEuro(Number(r.amount))}</span>
-                        <span className="text-[11px] text-to-text3">{fmtDateShort(r.paid_at!)}</span>
+                        <span className="text-[11px] text-to-text3">{fmtDateShort(r.paid_at!.slice(0, 10))}</span>
                       </div>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          disabled={busyId !== null}
+                          onClick={() => deleteFine(r.id)}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center text-to-text3 disabled:opacity-40"
+                          aria-label="Strafe löschen"
+                        >
+                          <TrashIcon />
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
