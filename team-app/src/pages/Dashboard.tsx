@@ -480,21 +480,20 @@ export function Dashboard() {
         // GameStatsTracker.tsx), während der Übertragung selbst gibt es nur
         // die einzelnen game_stat_events — deshalb hier genau wie
         // myTotalPoints oben direkt aus den wurfrelevanten Events aufsummiert.
-        // Nur abgefragt, wenn gerade wirklich getrackt wird (siehe
-        // NextGameCard.tsx: ohne aktiven Tracker zeigt die Karte bewusst
-        // "– : –" statt eines möglicherweise veralteten Zwischenstands).
-        if (activeStatsHolder) {
-          const { data: scoreRows } = await supabase
-            .from('game_stat_events')
-            .select('team, stat_type')
-            .eq('game_id', nextGame.id)
-            .in('stat_type', ['fg2_made', 'fg3_made', 'ft_made']);
-          const totals = { us: 0, opponent: 0 };
-          ((scoreRows as { team: 'us' | 'opponent'; stat_type: StatType }[] | null) ?? []).forEach((r) => {
-            totals[r.team] += STAT_POINT_VALUES[r.stat_type] ?? 0;
-          });
-          liveScore = totals;
-        }
+        // Bewusst NICHT an activeStatsHolder gekoppelt: der Stand soll
+        // stehen bleiben, auch wenn der Tracker kurz die App schließt oder
+        // die Verbindung verliert (Heartbeat wird dann >30s alt) — erst ein
+        // abgeschlossenes Spiel (stats_finalized_at) beendet die Anzeige.
+        const { data: scoreRows } = await supabase
+          .from('game_stat_events')
+          .select('team, stat_type')
+          .eq('game_id', nextGame.id)
+          .in('stat_type', ['fg2_made', 'fg3_made', 'ft_made']);
+        const totals = { us: 0, opponent: 0 };
+        ((scoreRows as { team: 'us' | 'opponent'; stat_type: StatType }[] | null) ?? []).forEach((r) => {
+          totals[r.team] += STAT_POINT_VALUES[r.stat_type] ?? 0;
+        });
+        liveScore = totals;
       }
 
       // Karte "Letztes Ergebnis": IMMER das zuletzt angepfiffene Spiel, auch
@@ -679,22 +678,19 @@ export function Dashboard() {
         }
       : null;
     const liveQuarter = lastScoreRes.data?.quarter ?? null;
-    // Live-Score wie im initialen Load (siehe dort) nur nachladen, wenn
-    // gerade wirklich getrackt wird — ansonsten zeigt die Karte bewusst
-    // "– : –" statt eines möglicherweise veralteten Zwischenstands.
-    let liveScore: DashboardData['liveScore'] = null;
-    if (holder) {
-      const { data: scoreRows } = await supabase
-        .from('game_stat_events')
-        .select('team, stat_type')
-        .eq('game_id', gameId)
-        .in('stat_type', ['fg2_made', 'fg3_made', 'ft_made']);
-      const totals = { us: 0, opponent: 0 };
-      ((scoreRows as { team: 'us' | 'opponent'; stat_type: StatType }[] | null) ?? []).forEach((r) => {
-        totals[r.team] += STAT_POINT_VALUES[r.stat_type] ?? 0;
-      });
-      liveScore = totals;
-    }
+    // Live-Score wie im initialen Load (siehe dort) bewusst NICHT an holder
+    // gekoppelt — der Stand soll stehen bleiben, auch wenn der Tracker kurz
+    // die App schließt (Heartbeat wird dann >30s alt und holder damit null).
+    const { data: scoreRows } = await supabase
+      .from('game_stat_events')
+      .select('team, stat_type')
+      .eq('game_id', gameId)
+      .in('stat_type', ['fg2_made', 'fg3_made', 'ft_made']);
+    const totals = { us: 0, opponent: 0 };
+    ((scoreRows as { team: 'us' | 'opponent'; stat_type: StatType }[] | null) ?? []).forEach((r) => {
+      totals[r.team] += STAT_POINT_VALUES[r.stat_type] ?? 0;
+    });
+    const liveScore: DashboardData['liveScore'] = totals;
 
     const correctedAt = gameRes.data?.stats_corrected_at ?? null;
     if (lastSeenCorrectedAtRef.current === undefined) {

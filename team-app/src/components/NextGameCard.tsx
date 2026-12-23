@@ -406,7 +406,7 @@ export function NextGameCard({
                 <span className="flex flex-col gap-1">
                   <span className="to-label">TBW</span>
                   <span className="to-data text-[30px] font-semibold leading-none text-to-accent">
-                    {activeStatsHolder ? (liveScore?.us ?? 0) : '–'}
+                    {liveScore ? liveScore.us : '–'}
                   </span>
                 </span>
                 <span className="flex flex-col items-center gap-1">
@@ -414,17 +414,21 @@ export function NextGameCard({
                     <span className="h-1.5 w-1.5 rounded-full bg-to-danger" />
                     LIVE
                   </span>
-                  {activeStatsHolder && !correctedBadge && (
+                  {/* Stand bleibt bewusst auch ohne aktiven Tracker stehen
+                      (liveScore statt activeStatsHolder) — siehe
+                      Dashboard.tsx: erst ein beendetes Spiel räumt die Karte
+                      wieder ab, nicht ein kurz geschlossener Tracker. */}
+                  {liveScore && !correctedBadge && (
                     <span className="to-data text-[13px] text-to-text2">Q{liveQuarter ?? 1}</span>
                   )}
-                  {activeStatsHolder && correctedBadge && (
+                  {liveScore && correctedBadge && (
                     <span className="to-data text-[10px] tracking-wide text-to-vacation">KORRIGIERT</span>
                   )}
                 </span>
                 <span className="flex flex-col items-end gap-1">
                   <span className="to-label">{teamAbbrev(game.opponent)}</span>
                   <span className="to-data text-[30px] font-semibold leading-none text-to-text">
-                    {activeStatsHolder ? (liveScore?.opponent ?? 0) : '–'}
+                    {liveScore ? liveScore.opponent : '–'}
                   </span>
                 </span>
               </div>

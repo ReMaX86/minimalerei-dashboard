@@ -1070,7 +1070,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const payload = JSON.stringify({
         title: `Zwischenstand nach Q${quarter}`,
         body: `TB Wülfrath ${game.final_score_us}:${game.final_score_opponent} ${game.opponent} (${fmtDateDe(game.game_date)})`,
-        url: '/spiele?kader=1'
+        url: '/'
       });
       const { sent, staleIds } = await broadcastPush((subs as PushSubRow[]) ?? [], payload);
       await cleanupStale(supabase, staleIds);
@@ -1122,7 +1122,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const payload = JSON.stringify({
         title: '💥 Bang!',
         body: `${firstName} from Downtown — TB Wülfrath ${game.final_score_us}:${game.final_score_opponent} ${game.opponent}`,
-        url: '/spiele?kader=1'
+        url: '/'
       });
       const { sent, staleIds } = await broadcastPush((subs as PushSubRow[]) ?? [], payload);
       await cleanupStale(supabase, staleIds);
@@ -1176,7 +1176,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const payload = JSON.stringify({
         title: `Spiel beendet — ${resultLabel}`,
         body: `TB Wülfrath ${game.final_score_us}:${game.final_score_opponent} ${game.opponent} (${fmtDateDe(game.game_date)})`,
-        url: '/spiele?kader=1'
+        url: '/'
       });
       const { sent, staleIds } = await broadcastPush((subs as PushSubRow[]) ?? [], payload);
       await cleanupStale(supabase, staleIds);
@@ -1224,7 +1224,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const payload = JSON.stringify({
         title: '🔴 Live: Spiel gestartet',
         body: `TB Wülfrath ${game.final_score_us}:${game.final_score_opponent} ${game.opponent} — jetzt live mitverfolgen.`,
-        url: '/spiele?kader=1'
+        url: '/'
       });
       const { sent, staleIds } = await broadcastPush((subs as PushSubRow[]) ?? [], payload);
       await cleanupStale(supabase, staleIds);
