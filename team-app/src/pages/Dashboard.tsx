@@ -14,6 +14,7 @@ import { IconChevronRight } from '../components/NavIcons';
 import { StartHeader } from '../components/StartHeader';
 import { NextGameCard } from '../components/NextGameCard';
 import { LastResultCard } from '../components/LastResultCard';
+import { TeamCashCard } from '../components/TeamCashCard';
 import { OfficiatingDutyCard } from '../components/OfficiatingDutyCard';
 import { usePushStatus } from '../hooks/usePushStatus';
 import { hasKickedOff } from '../lib/format';
@@ -96,6 +97,7 @@ interface DashboardData {
   lastScoreEvent: { team: 'us' | 'opponent'; playerId: string | null; playerName: string | null; points: number } | null;
   liveScore: { us: number; opponent: number } | null;
   liveQuarter: number | null;
+  teamCash: { balance: number; deltaThisMonth: number; sparkline: number[] } | null;
 }
 
 function BellIcon() {
@@ -591,6 +593,46 @@ export function Dashboard() {
         }
       }
 
+      // Karte "Mannschaftskasse": Kassenstand ist einfach die Summe aller
+      // Buchungen (Einnahme + / Ausgabe -), kein eigenes Saldo-Feld nötig.
+      // Die Sparkline zeigt den kumulierten Stand am Ende jedes der letzten
+      // 6 Monate (inkl. laufendem) statt pro Buchung, damit der Verlauf
+      // nicht von der reinen Buchungsfrequenz abhängt.
+      let teamCash: DashboardData['teamCash'] = null;
+      if (flags.team_cash) {
+        const { data: cashRows } = await supabase
+          .from('team_cash_transactions')
+          .select('booked_on, type, amount')
+          .eq('team_id', activeTeamId)
+          .order('booked_on', { ascending: true });
+        const rows = (cashRows as { booked_on: string; type: 'income' | 'expense'; amount: number }[] | null) ?? [];
+        const signedAmount = (r: { type: 'income' | 'expense'; amount: number }) =>
+          r.type === 'income' ? Number(r.amount) : -Number(r.amount);
+
+        const balance = rows.reduce((sum, r) => sum + signedAmount(r), 0);
+
+        const now = new Date();
+        const monthStartIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+        const deltaThisMonth = rows.filter((r) => r.booked_on >= monthStartIso).reduce((sum, r) => sum + signedAmount(r), 0);
+
+        const monthEndsIso: string[] = [];
+        for (let i = 5; i >= 0; i--) {
+          const d = new Date(now.getFullYear(), now.getMonth() - i + 1, 1);
+          monthEndsIso.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+        }
+        let running = 0;
+        let rowIdx = 0;
+        const sparkline = monthEndsIso.map((monthEndIso) => {
+          while (rowIdx < rows.length && rows[rowIdx].booked_on < monthEndIso) {
+            running += signedAmount(rows[rowIdx]);
+            rowIdx++;
+          }
+          return running;
+        });
+
+        teamCash = { balance, deltaThisMonth, sparkline };
+      }
+
       if (cancelled) return;
 
       if (gameRes.error || trikotRes.error || trikotWashRes.error) {
@@ -627,7 +669,8 @@ export function Dashboard() {
         hasTrackingSession,
         lastScoreEvent,
         liveScore,
-        liveQuarter
+        liveQuarter,
+        teamCash
       });
     }
 
@@ -647,6 +690,7 @@ export function Dashboard() {
     flags.officiating,
     flags.kits,
     flags.reminders,
+    flags.team_cash,
     absenceVersion,
     trainingVersion,
     squadResponseVersion,
@@ -1003,6 +1047,10 @@ export function Dashboard() {
           recentResults={data.recentResults}
           onScoreReported={() => setResultVersion((v) => v + 1)}
         />
+      )}
+
+      {flags.team_cash && data.teamCash && (
+        <TeamCashCard balance={data.teamCash.balance} deltaThisMonth={data.teamCash.deltaThisMonth} sparkline={data.teamCash.sparkline} />
       )}
 
       <TrainingCard refreshKey={absenceVersion} onChange={() => setTrainingVersion((v) => v + 1)} />

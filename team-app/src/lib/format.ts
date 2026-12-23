@@ -94,6 +94,17 @@ export function shortPlayerName(fullName: string): string {
   return `${parts[0]} ${parts[parts.length - 1][0]}.`;
 }
 
+// "128,50 €" / "−12,00 €" — für die Mannschaftskasse. toLocaleString statt
+// Intl.NumberFormat('de-DE', {style:'currency'}), damit ein negativer Wert
+// das echte Minuszeichen (U+2212, siehe fmtPlusMinus in gameStats.ts) statt
+// eines Bindestrichs bekommt — optisch konsistent mit der +/- Spalte im
+// Box-Score.
+export function fmtEuro(amount: number): string {
+  const sign = amount < 0 ? '−' : '';
+  const value = Math.abs(amount).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${sign}${value} €`;
+}
+
 export function isFuture(iso: string): boolean {
   const today = new Date();
   today.setHours(0, 0, 0, 0);

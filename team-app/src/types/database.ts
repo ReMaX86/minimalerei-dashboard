@@ -15,7 +15,8 @@ export type FeatureKey =
   | 'officiating'
   | 'kits'
   | 'team_stats'
-  | 'reminders';
+  | 'reminders'
+  | 'team_cash';
 
 export const FEATURE_LABELS: Record<FeatureKey, { label: string; description: string }> = {
   push_notifications: {
@@ -64,6 +65,10 @@ export const FEATURE_LABELS: Record<FeatureKey, { label: string; description: st
   reminders: {
     label: 'Erinnerungen',
     description: 'Push-Erinnerungen für Kader-Zusage, Training und Kampfgericht — braucht "Push-Benachrichtigungen".'
+  },
+  team_cash: {
+    label: 'Mannschaftskasse',
+    description: 'Kassenstand und Buchungshistorie (Beiträge, Ausrüstung, Strafen, …) — für alle sichtbar, buchen können nur Trainer.'
   }
 };
 
@@ -652,6 +657,36 @@ export interface StandingsSyncStatus {
   last_attempt_at: string | null;
   last_success_at: string | null;
   last_error: string | null;
+}
+
+// Mannschaftskasse (Element "Teamkasse", Migration 0102) — category ist
+// bewusst eine feste Liste statt Freitext, damit Icon/Label im Ledger immer
+// eindeutig sind. 'strafe' ist schon mit dabei für den geplanten zweiten
+// Schritt (Strafenkatalog), der Buchungen mit dieser Kategorie erzeugen wird.
+export type TeamCashCategory = 'beitrag' | 'strafe' | 'ausruestung' | 'event' | 'fahrtkosten' | 'sonstiges';
+
+export const TEAM_CASH_CATEGORIES: TeamCashCategory[] = ['beitrag', 'strafe', 'ausruestung', 'event', 'fahrtkosten', 'sonstiges'];
+
+export const TEAM_CASH_CATEGORY_LABELS: Record<TeamCashCategory, string> = {
+  beitrag: 'Beitrag',
+  strafe: 'Strafe',
+  ausruestung: 'Ausrüstung',
+  event: 'Teamevent',
+  fahrtkosten: 'Fahrtkosten',
+  sonstiges: 'Sonstiges'
+};
+
+export interface TeamCashTransaction {
+  id: string;
+  team_id: string;
+  booked_on: string;
+  type: 'income' | 'expense';
+  category: TeamCashCategory;
+  amount: number;
+  description: string;
+  player_id: string | null;
+  booked_by_name: string;
+  created_at: string;
 }
 
 export type GameResult = 'sieg' | 'niederlage' | 'unentschieden';
