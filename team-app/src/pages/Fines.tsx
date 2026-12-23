@@ -320,7 +320,7 @@ export function Fines() {
               </button>
             )}
 
-            <span className="to-label px-1">OFFENE STRAFEN</span>
+            <span className="to-label px-1">{isAdmin ? 'OFFENE STRAFEN' : 'DEINE OFFENEN STRAFEN'}</span>
             {openByPlayer.length === 0 ? (
               <p className="py-6 text-center text-sm text-to-text3">Keine offenen Strafen.</p>
             ) : (
@@ -329,7 +329,11 @@ export function Fines() {
                 return (
                   <div key={playerId} className="card flex flex-col gap-2.5 !p-4">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[15px] font-semibold text-to-text">{playersById.get(playerId)?.name ?? '?'}</span>
+                      {isAdmin ? (
+                        <span className="truncate text-[15px] font-semibold text-to-text">{playersById.get(playerId)?.name ?? '?'}</span>
+                      ) : (
+                        <span className="truncate text-[15px] font-semibold text-to-text">Gesamt offen</span>
+                      )}
                       <div className="flex shrink-0 items-center gap-3">
                         <span className="to-data text-[14px] font-semibold text-to-dangerText">{fmtEuro(total)}</span>
                         {isAdmin && rows.length > 1 && (
@@ -373,13 +377,19 @@ export function Fines() {
 
             {paid.length > 0 && (
               <>
-                <span className="to-label px-1">BEZAHLTE STRAFEN</span>
+                <span className="to-label px-1">{isAdmin ? 'BEZAHLTE STRAFEN' : 'DEINE BEZAHLTEN STRAFEN'}</span>
                 <div className="card flex flex-col divide-y divide-to-divider !p-0">
                   {paid.map((r) => (
                     <div key={r.id} className="flex items-center gap-3 px-4 py-3">
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[14px] text-to-text">
-                          {r.label} · <span className="text-to-text2">{playersById.get(r.player_id)?.name ?? '?'}</span>
+                          {r.label}
+                          {isAdmin && (
+                            <>
+                              {' · '}
+                              <span className="text-to-text2">{playersById.get(r.player_id)?.name ?? '?'}</span>
+                            </>
+                          )}
                         </p>
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-0.5">
