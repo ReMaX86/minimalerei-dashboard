@@ -5,6 +5,7 @@ import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { ErrorNote } from '../../components/ErrorNote';
 import { useTipoffLoader } from '../../hooks/useTipoffLoader';
 import { DateField, TimeField } from '../../components/DateTimeField';
+import { Dropdown } from '../../components/Dropdown';
 import { IconChevronRight, IconChevronDown } from '../../components/NavIcons';
 import { dayOfMonth, fmtDate, fmtDateShort, fmtTime, isFuture, monthShort, weekdayBadge } from '../../lib/format';
 import {
@@ -265,6 +266,10 @@ export function OfficiatingAdmin() {
     const selectedTypes = TASK_TYPES.filter((t) => editChecks[t]);
     if (selectedTypes.length === 0) {
       setActionError('Bitte mindestens eine Aufgabe auswählen, die wir stellen müssen.');
+      return;
+    }
+    if (!editForm.opponent_teams) {
+      setActionError('Bitte ein Team auswählen.');
       return;
     }
 
@@ -610,21 +615,12 @@ export function OfficiatingAdmin() {
         </div>
         <label className="flex flex-col gap-1.5">
           <span className="text-xs text-to-text3">Team</span>
-          <select
-            required
-            className="input"
+          <Dropdown
             value={editForm.opponent_teams}
-            onChange={(e) => setEditForm((f) => ({ ...f, opponent_teams: e.target.value }))}
-          >
-            <option value="" disabled>
-              Team wählen…
-            </option>
-            {teams.map((t) => (
-              <option key={t.id} value={t.name}>
-                {t.name}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setEditForm((f) => ({ ...f, opponent_teams: v }))}
+            placeholder="Team wählen…"
+            options={teams.map((t) => ({ value: t.name, label: t.name }))}
+          />
         </label>
         <label className="flex flex-col gap-1.5">
           <span className="text-xs text-to-text3">Gegner (optional)</span>

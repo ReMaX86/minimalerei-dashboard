@@ -6,6 +6,7 @@ import { ErrorNote } from '../../components/ErrorNote';
 import { useTipoffLoader } from '../../hooks/useTipoffLoader';
 import { useAuth } from '../../context/AuthContext';
 import { DateField, TimeField } from '../../components/DateTimeField';
+import { Dropdown } from '../../components/Dropdown';
 import { IconChevronRight } from '../../components/NavIcons';
 import { dayOfMonth, fmtDate, fmtDateShort, fmtTime, monthShort, weekdayBadge } from '../../lib/format';
 import { weekdayIndex, WEEKDAY_ORDER } from '../../lib/weekdays';
@@ -462,13 +463,11 @@ export function TrainingsAdmin() {
 
         <label className="flex flex-col gap-1.5">
           <span className="text-xs text-to-text3">Wochentag</span>
-          <select className="input" value={timeForm.weekday} onChange={(e) => setTimeForm((f) => ({ ...f, weekday: e.target.value }))}>
-            {WEEKDAY_ORDER.map((day) => (
-              <option key={day} value={day}>
-                {day}
-              </option>
-            ))}
-          </select>
+          <Dropdown
+            value={timeForm.weekday}
+            onChange={(v) => setTimeForm((f) => ({ ...f, weekday: v }))}
+            options={WEEKDAY_ORDER.map((day) => ({ value: day, label: day }))}
+          />
         </label>
         <div className="grid grid-cols-2 gap-2.5">
           <TimeField label="Beginn" required value={timeForm.start_time} onChange={(v) => setTimeForm((f) => ({ ...f, start_time: v }))} />

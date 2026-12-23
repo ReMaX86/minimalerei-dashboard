@@ -8,6 +8,7 @@ import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { ErrorNote } from '../../components/ErrorNote';
 import { useTipoffLoader } from '../../hooks/useTipoffLoader';
 import { Switch } from '../../components/Switch';
+import { Dropdown } from '../../components/Dropdown';
 import { DateField, TimeField } from '../../components/DateTimeField';
 import { IconChevronRight, IconChevronDown } from '../../components/NavIcons';
 import { dayOfMonth, fmtTime, monthShort, weekdayBadge, hasKickedOff } from '../../lib/format';
@@ -734,15 +735,15 @@ export function GamesAdmin() {
 
         <div className="flex flex-col gap-2.5">
           <GroupLabel>TRIKOTSATZ</GroupLabel>
-          <select
-            className="input"
+          <Dropdown
             value={form.trikot_override}
-            onChange={(e) => setForm((f) => ({ ...f, trikot_override: e.target.value as '' | TrikotSetId }))}
-          >
-            <option value="">Trikot automatisch</option>
-            <option value="weiss">Trikot: Weiß erzwingen</option>
-            <option value="schwarz">Trikot: Schwarz erzwingen</option>
-          </select>
+            onChange={(v) => setForm((f) => ({ ...f, trikot_override: v as '' | TrikotSetId }))}
+            options={[
+              { value: '', label: 'Trikot automatisch' },
+              { value: 'weiss', label: 'Trikot: Weiß erzwingen' },
+              { value: 'schwarz', label: 'Trikot: Schwarz erzwingen' }
+            ]}
+          />
         </div>
 
         <div className="flex flex-col gap-2.5">

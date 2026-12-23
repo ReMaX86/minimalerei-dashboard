@@ -7,6 +7,7 @@ import { LoadingSpinner } from '../components/LoadingSpinner';
 import { ErrorNote } from '../components/ErrorNote';
 import { Sparkline } from '../components/TeamCashCard';
 import { TeamCashCategoryIcon } from '../components/TeamCashIcons';
+import { Dropdown } from '../components/Dropdown';
 import { fmtDateShort, fmtEuro } from '../lib/format';
 import {
   TEAM_CASH_CATEGORIES,
@@ -34,56 +35,6 @@ function TrashIcon() {
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13" />
     </svg>
-  );
-}
-
-function ChevronDownIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M6 9l6 6 6-6" />
-    </svg>
-  );
-}
-
-// Eigenes Dropdown statt <select> fürs Kategorie-Feld: ein natives <select>
-// lässt sich per Klick nicht zuverlässig wieder zuklappen (Browser-/
-// OS-Picker regeln das Öffnen/Schließen selbst) — hier übernimmt der
-// Backdrop-Klick das Schließen, ein erneuter Klick auf den Button landet
-// (da der Backdrop während offenem Zustand alles überlagert) ebenfalls auf
-// dem Backdrop und klappt zu.
-function CategoryPicker({ value, onChange }: { value: TeamCashCategory; onChange: (category: TeamCashCategory) => void }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="relative">
-      <button type="button" className="input flex items-center justify-between gap-2" onClick={() => setOpen((o) => !o)}>
-        <span className="flex items-center gap-2 text-to-text">
-          <TeamCashCategoryIcon category={value} size={16} />
-          {TEAM_CASH_CATEGORY_LABELS[value]}
-        </span>
-        <ChevronDownIcon className={`shrink-0 text-to-text3 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-[70]" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-[71] overflow-hidden rounded-to-md border border-to-line bg-to-surface2 shadow-lg">
-            {TEAM_CASH_CATEGORIES.map((c) => (
-              <button
-                key={c}
-                type="button"
-                className={`flex w-full items-center gap-2.5 px-3.5 py-3 text-left text-[15px] ${c === value ? 'font-semibold text-to-accent' : 'text-to-text'}`}
-                onClick={() => {
-                  onChange(c);
-                  setOpen(false);
-                }}
-              >
-                <TeamCashCategoryIcon category={c} size={16} />
-                {TEAM_CASH_CATEGORY_LABELS[c]}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
   );
 }
 
@@ -175,7 +126,15 @@ function BookingSheet({
           </button>
         </div>
 
-        <CategoryPicker value={category} onChange={setCategory} />
+        <Dropdown
+          value={category}
+          onChange={setCategory}
+          options={TEAM_CASH_CATEGORIES.map((c) => ({
+            value: c,
+            label: TEAM_CASH_CATEGORY_LABELS[c],
+            icon: <TeamCashCategoryIcon category={c} size={16} />
+          }))}
+        />
 
         <div className="grid grid-cols-2 gap-2.5">
           <input
@@ -189,14 +148,12 @@ function BookingSheet({
           <input type="date" className="input" value={bookedOn} onChange={(e) => setBookedOn(e.target.value)} />
         </div>
 
-        <select className="input" value={playerId} onChange={(e) => setPlayerId(e.target.value)}>
-          <option value="">Kein Spieler verknüpft</option>
-          {players.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        <Dropdown
+          value={playerId}
+          onChange={setPlayerId}
+          placeholder="Kein Spieler verknüpft"
+          options={[{ value: '', label: 'Kein Spieler verknüpft' }, ...players.map((p) => ({ value: p.id, label: p.name }))]}
+        />
 
         <input
           type="text"
