@@ -533,9 +533,19 @@ export function Dashboard() {
         // (derselbe Fehler wie vorher bei der Live-Anzeige in
         // NextGameCard.tsx: die geplante Uhrzeit ist kein verlässliches
         // "das Spiel läuft/ist vorbei"-Signal).
+        //
+        // g.id !== nextGame?.id: solange das gerade live getrackte Spiel
+        // (oben als NextGameCard sichtbar) noch nicht finalisiert ist, soll
+        // es NICHT zusätzlich hier als "Letztes Spiel" auftauchen (sonst
+        // steht dasselbe Spiel doppelt auf der Startseite) — der
+        // Live-Zwischenstand landet trotzdem schon vorab in
+        // final_score_us/opponent (siehe update_final_score() in
+        // 0028_game_stats_tracking.sql), macht hasScore hier also fälschlich
+        // true. Ein kickedOff-aber-nie-getracktes ÄLTERES Spiel (nicht
+        // nextGame) soll weiterhin ohne Endstand als "OFFEN" erscheinen.
         lastResult =
           ((candidateRows as Game[] | null) ?? []).find(
-            (g) => g.stats_finalized_at || hasKickedOff(g.game_date, g.game_time)
+            (g) => g.stats_finalized_at || (g.id !== nextGame?.id && hasKickedOff(g.game_date, g.game_time))
           ) ?? null;
 
         // Für "Letzte 5"/Serie: die letzten fünf Spiele mit EINGETRAGENEM
