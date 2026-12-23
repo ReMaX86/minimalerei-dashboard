@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
@@ -89,6 +89,7 @@ export function TrainingCard({ refreshKey, onChange }: { refreshKey?: number; on
   const [cancelSheetOcc, setCancelSheetOcc] = useState<TrainingOccurrence | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [guestBusyKey, setGuestBusyKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!activeTeamId) return;
@@ -197,6 +198,32 @@ export function TrainingCard({ refreshKey, onChange }: { refreshKey?: number; on
       setActionError('Rückmeldung konnte nicht zurückgenommen werden.');
     } finally {
       setVotingKey(null);
+    }
+  }
+
+  async function setGuests(occ: TrainingOccurrence, names: string[]) {
+    if (!player) return;
+    const key = occKey(occ);
+    setGuestBusyKey(key);
+    setActionError(null);
+    try {
+      const { error: upsertError } = await supabase.from('training_rsvps').upsert(
+        {
+          training_id: occ.training.id,
+          session_date: occ.date,
+          player_id: player.id,
+          is_attending: true,
+          guest_names: names
+        },
+        { onConflict: 'training_id,session_date,player_id' }
+      );
+      if (upsertError) throw upsertError;
+      await load();
+      onChange?.();
+    } catch {
+      setActionError('Gast konnte nicht gespeichert werden.');
+    } finally {
+      setGuestBusyKey(null);
     }
   }
 
@@ -318,6 +345,8 @@ export function TrainingCard({ refreshKey, onChange }: { refreshKey?: number; on
               onRespond={(attending) => (attending ? respond(occ, true) : setDeclineSheetOcc(occ))}
               onWithdraw={() => withdraw(occ)}
               onCancelTraining={() => setCancelSheetOcc(occ)}
+              guestBusy={guestBusyKey === key}
+              onSetGuests={(names) => setGuests(occ, names)}
               nested={false}
             />
           );
@@ -376,6 +405,8 @@ export function TrainingCard({ refreshKey, onChange }: { refreshKey?: number; on
                   onRespond={(attending) => (attending ? respond(occ, true) : setDeclineSheetOcc(occ))}
                   onWithdraw={() => withdraw(occ)}
                   onCancelTraining={() => setCancelSheetOcc(occ)}
+                  guestBusy={guestBusyKey === key}
+                  onSetGuests={(names) => setGuests(occ, names)}
                   nested
                   hideDate
                 />
@@ -432,6 +463,8 @@ function SessionBody({
   onRespond,
   onWithdraw,
   onCancelTraining,
+  guestBusy,
+  onSetGuests,
   nested,
   hideDate
 }: {
@@ -448,6 +481,8 @@ function SessionBody({
   onRespond: (attending: boolean) => void;
   onWithdraw: () => void;
   onCancelTraining: () => void;
+  guestBusy: boolean;
+  onSetGuests: (names: string[]) => void;
   nested: boolean;
   hideDate?: boolean;
 }) {
@@ -466,6 +501,7 @@ function SessionBody({
   const myAbsence = player && flags.absences ? playerAbsenceOn(state.absences, player.id, occ.date) : false;
   const locked = isLocked(occ, now);
   const total = zusagen.length + absagen.length + urlaub.length + offen.length;
+  const guestCount = rsvpsForOcc.reduce((sum, r) => sum + (r.is_attending ? r.guest_names.length : 0), 0);
 
   return (
     <div className={`flex flex-col gap-3.5 px-5 py-[18px] ${nested ? 'border-t-0 pt-1' : 'border-t border-to-border'}`}>
@@ -499,7 +535,10 @@ function SessionBody({
         onClick={onToggleNames}
         className="flex min-h-10 w-full items-center gap-2 text-left text-[13px] text-to-text2"
       >
-        <span className="font-semibold text-to-accent">{zusagen.length} dabei</span>
+        <span className="font-semibold text-to-accent">
+          {zusagen.length} dabei
+          {guestCount > 0 ? ` (+${guestCount} Gast${guestCount > 1 ? 'e' : ''})` : ''}
+        </span>
         <span>·</span>
         <span>{absagen.length} abgesagt</span>
         <span>·</span>
@@ -511,12 +550,20 @@ function SessionBody({
 
       {namesOpen && (
         <div className="flex flex-col gap-3 rounded-to-lg bg-to-bg p-3.5">
-          <PeopleGroup label="ZUSAGEN" count={zusagen.length} tone="yes">
-            {zusagen.map((p) => (
-              <NameChip key={p.id} tone="yes">
-                {shortPlayerName(p.name)}
-              </NameChip>
-            ))}
+          <PeopleGroup label="ZUSAGEN" count={zusagen.length + guestCount} tone="yes">
+            {zusagen.map((p) => {
+              const row = rsvpsForOcc.find((r) => r.player_id === p.id);
+              return (
+                <Fragment key={p.id}>
+                  <NameChip tone="yes">{shortPlayerName(p.name)}</NameChip>
+                  {row?.guest_names.map((name, i) => (
+                    <NameChip key={`${p.id}-guest-${i}`} tone="yes">
+                      +1 {name}
+                    </NameChip>
+                  ))}
+                </Fragment>
+              );
+            })}
           </PeopleGroup>
           <PeopleGroup label="ABSAGEN" count={absagen.length} tone="no">
             {absagen.map((p) => {
@@ -595,6 +642,10 @@ function SessionBody({
         </div>
       )}
 
+      {role === 'player' && myVote === true && !locked && (
+        <GuestEditor guests={myRow?.guest_names ?? []} busy={guestBusy} onChange={onSetGuests} />
+      )}
+
       {role === 'player' && !myAbsence && locked && (
         <>
           <div className="grid grid-cols-2 gap-2.5">
@@ -663,6 +714,71 @@ function NameChip({ tone, children }: { tone: 'yes' | 'no' | 'vac' | 'open'; chi
     open: 'bg-to-surface2 text-to-text2'
   }[tone];
   return <span className={`inline-flex h-7 items-center rounded-to-pill px-2.5 text-[13px] ${toneClass}`}>{children}</span>;
+}
+
+function GuestEditor({ guests, busy, onChange }: { guests: string[]; busy: boolean; onChange: (names: string[]) => void }) {
+  const [draft, setDraft] = useState('');
+
+  function add() {
+    const name = draft.trim();
+    if (!name) return;
+    onChange([...guests, name]);
+    setDraft('');
+  }
+
+  function remove(name: string) {
+    const idx = guests.indexOf(name);
+    if (idx === -1) return;
+    onChange([...guests.slice(0, idx), ...guests.slice(idx + 1)]);
+  }
+
+  return (
+    <div className="flex flex-col gap-2.5 rounded-to-lg bg-to-bg p-3.5">
+      <span className="to-label">GÄSTE MITBRINGEN</span>
+      {guests.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {guests.map((name) => (
+            <span key={name} className="inline-flex h-7 items-center gap-1.5 rounded-to-pill bg-to-accentSoft pl-2.5 pr-1.5 text-[13px] text-to-accent">
+              +1 {name}
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={`${name} entfernen`}
+                onClick={() => remove(name)}
+                className="flex h-5 w-5 items-center justify-center rounded-full text-to-accent/70 hover:text-to-accent"
+              >
+                <XIcon className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="flex gap-2">
+        <input
+          type="text"
+          value={draft}
+          disabled={busy}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              add();
+            }
+          }}
+          placeholder="Name des Gasts"
+          className="h-10 min-w-0 flex-1 rounded-to-lg border border-to-line bg-to-surface2 px-3 text-sm text-to-text placeholder:text-to-text3"
+        />
+        <button
+          type="button"
+          disabled={busy || !draft.trim()}
+          onClick={add}
+          className="h-10 shrink-0 rounded-to-lg border border-to-line px-3.5 text-sm font-semibold text-to-text disabled:opacity-45"
+        >
+          Hinzufügen
+        </button>
+      </div>
+    </div>
+  );
 }
 
 const REASONS: TrainingDeclineReason[] = ['krank', 'arbeit_schule', 'termin', 'anderer_grund'];

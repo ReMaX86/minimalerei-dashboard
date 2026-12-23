@@ -438,6 +438,9 @@ export interface TrainingRsvpRow {
   decline_reason: TrainingDeclineReason | null;
   decline_note: string | null;
   created_at: string;
+  // Migration 0095 — vom Spieler selbst mitgebrachte Gäste, erscheinen in
+  // der Zusagen-Liste als "+1 <Name>".
+  guest_names: string[];
 }
 
 // Ferienzeiten/Sonderregelungen: ein Zeitraum mit einem Modus —
