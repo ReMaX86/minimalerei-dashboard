@@ -85,16 +85,17 @@ export async function subscribeToPush(): Promise<void> {
     } = await supabase.auth.getUser();
     if (!user) throw new Error('Nicht angemeldet.');
 
+    // Ein direktes upsert(onConflict: 'endpoint') scheitert, sobald dieselbe
+    // Browser-Subscription zuvor einem anderen Account gehörte: die
+    // RLS-Regel "push_subscriptions own" erlaubt nur Änderungen an der
+    // eigenen Zeile, die bestehende Zeile gehört aber noch dem alten
+    // Account. Die RPC übernimmt den Besitzwechsel kontrolliert serverseitig.
     const json = subscription.toJSON();
-    const { error } = await supabase.from('push_subscriptions').upsert(
-      {
-        user_id: user.id,
-        endpoint: subscription.endpoint,
-        p256dh: json.keys?.p256dh ?? '',
-        auth_key: json.keys?.auth ?? ''
-      },
-      { onConflict: 'endpoint' }
-    );
+    const { error } = await supabase.rpc('claim_push_subscription', {
+      p_endpoint: subscription.endpoint,
+      p_p256dh: json.keys?.p256dh ?? '',
+      p_auth_key: json.keys?.auth ?? ''
+    });
     if (error) throw error;
   } catch (err) {
     if (!alreadySubscribed) await subscription.unsubscribe();
