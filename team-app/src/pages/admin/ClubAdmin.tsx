@@ -295,6 +295,152 @@ function AddTrainerForm({
   );
 }
 
+// Liste der aktuell einer Mannschaft zugeordneten Trainer (Heimat-Mannschaft
+// + Mitgliedschaften) mit "Entfernen"-Button — Gegenstück zum Hinzufügen
+// oben. Drei mögliche Ausgänge der RPC club_admin_remove_trainer_from_team
+// (0097): 'unlinked'/'promoted'/'cleared' sind sofort fertig; nur wenn die
+// entfernte Mannschaft die letzte eines normalen Trainers war
+// ('last_team_needs_full_removal'), braucht es die Bestätigung unten und
+// den Aufruf von api/admin-remove-trainer.ts (Login komplett löschen).
+function CurrentTrainers({
+  team,
+  clubTrainers,
+  memberships,
+  selfId,
+  onChanged
+}: {
+  team: Team;
+  clubTrainers: ClubTrainerRow[];
+  memberships: MembershipRow[];
+  selfId: string | undefined;
+  onChanged: () => void;
+}) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const current = useMemo(() => {
+    const ids = new Set<string>();
+    const list: ClubTrainerRow[] = [];
+    for (const t of clubTrainers) {
+      if (t.team_id === team.id && !ids.has(t.id)) {
+        ids.add(t.id);
+        list.push(t);
+      }
+    }
+    for (const m of memberships) {
+      if (m.team_id !== team.id || ids.has(m.trainer_id)) continue;
+      const t = clubTrainers.find((ct) => ct.id === m.trainer_id);
+      if (t) {
+        ids.add(t.id);
+        list.push(t);
+      }
+    }
+    return list.sort((a, b) => a.name.localeCompare(b.name));
+  }, [clubTrainers, memberships, team.id]);
+
+  async function remove(t: ClubTrainerRow) {
+    setBusyId(t.id);
+    setError(null);
+    const { error: rpcError } = await supabase.rpc('club_admin_remove_trainer_from_team', {
+      p_trainer_id: t.id,
+      p_team_id: team.id
+    });
+    if (rpcError) {
+      if (rpcError.message === 'last_team_needs_full_removal') {
+        setBusyId(null);
+        setConfirmId(t.id);
+        return;
+      }
+      setError(`${t.name} konnte nicht entfernt werden.`);
+      setBusyId(null);
+      return;
+    }
+    setBusyId(null);
+    onChanged();
+  }
+
+  async function fullyDelete(t: ClubTrainerRow) {
+    setBusyId(t.id);
+    setError(null);
+    try {
+      const {
+        data: { session }
+      } = await supabase.auth.getSession();
+      if (!session) throw new Error('no_session');
+      const res = await fetch('/api/admin-remove-trainer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ trainerId: t.id })
+      });
+      const body = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(body.error ?? 'unknown_error');
+      setConfirmId(null);
+      onChanged();
+    } catch {
+      setError(`${t.name} konnte nicht entfernt werden.`);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  if (current.length === 0) return null;
+
+  const confirmTrainer = current.find((t) => t.id === confirmId) ?? null;
+
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-to-surface2 px-3.5 pb-3 pt-3">
+      <span className="to-data text-[9px] tracking-[0.12em] text-to-text3">AKTUELL HINTERLEGT</span>
+      <div className="flex flex-col overflow-hidden rounded-to-md border border-to-line">
+        {current.map((t) => (
+          <div
+            key={t.id}
+            className="flex min-h-11 items-center gap-2.5 border-t border-to-surface2 bg-to-bg px-3 py-1.5 first:border-t-0"
+          >
+            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-to-text">
+              {t.name}
+              {t.id === selfId && <span className="ml-1.5 text-[11px] text-to-textDisabled">(du)</span>}
+            </span>
+            {t.id !== selfId && (
+              <button
+                type="button"
+                disabled={busyId !== null}
+                onClick={() => remove(t)}
+                className="btn-secondary h-8 shrink-0 px-3 text-[12px] text-to-dangerText"
+              >
+                {busyId === t.id ? 'Entferne…' : 'Entfernen'}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {error && <span className="text-[12px] text-to-dangerText">{error}</span>}
+
+      {confirmTrainer && (
+        <div className="flex flex-col gap-2 rounded-to-lg border border-to-dangerText/40 bg-to-dangerSoft p-3">
+          <span className="text-[13px] font-medium text-to-dangerText">
+            {confirmTrainer.name} ist bei keiner anderen Mannschaft mehr hinterlegt — der komplette Login wird
+            gelöscht. Fortfahren?
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={busyId !== null}
+              onClick={() => fullyDelete(confirmTrainer)}
+              className="btn-secondary h-9 flex-1 text-[13px] text-to-dangerText"
+            >
+              {busyId === confirmTrainer.id ? 'Lösche…' : 'Ja, Login löschen'}
+            </button>
+            <button type="button" onClick={() => setConfirmId(null)} className="btn-secondary h-9 flex-1 text-[13px]">
+              Abbrechen
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ClubAdmin() {
   const { trainer } = useAuth();
   const [teams, setTeams] = useState<Team[] | null>(null);
@@ -388,14 +534,23 @@ export function ClubAdmin() {
                   </span>
                 </button>
                 {openTeamId === team.id && (
-                  <AddTrainerForm
-                    team={team}
-                    allTeams={teams}
-                    clubTrainers={clubTrainers}
-                    memberships={memberships}
-                    onChanged={load}
-                    onClose={() => setOpenTeamId(null)}
-                  />
+                  <>
+                    <CurrentTrainers
+                      team={team}
+                      clubTrainers={clubTrainers}
+                      memberships={memberships}
+                      selfId={trainer?.id}
+                      onChanged={load}
+                    />
+                    <AddTrainerForm
+                      team={team}
+                      allTeams={teams}
+                      clubTrainers={clubTrainers}
+                      memberships={memberships}
+                      onChanged={load}
+                      onClose={() => setOpenTeamId(null)}
+                    />
+                  </>
                 )}
               </div>
             );
