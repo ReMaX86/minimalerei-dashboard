@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { ErrorNote } from '../components/ErrorNote';
+import { PasswordInput } from '../components/PasswordInput';
 
 // Beim Anlegen eines neuen Trainers (api/admin-create-trainer.ts) vergibt
 // der Vereins-Admin das erste Passwort — der neue Trainer muss es vor der
@@ -62,8 +63,7 @@ export function ForcePasswordChange() {
           du kennst.
         </p>
         <form onSubmit={submit} className="mt-6 space-y-3">
-          <input
-            type="password"
+          <PasswordInput
             required
             autoComplete="new-password"
             placeholder="Neues Passwort"
@@ -71,8 +71,7 @@ export function ForcePasswordChange() {
             onChange={(e) => setPassword(e.target.value)}
             className="input"
           />
-          <input
-            type="password"
+          <PasswordInput
             required
             autoComplete="new-password"
             placeholder="Neues Passwort wiederholen"

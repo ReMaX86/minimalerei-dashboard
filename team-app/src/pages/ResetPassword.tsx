@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 import { ErrorNote } from '../components/ErrorNote';
+import { PasswordInput } from '../components/PasswordInput';
 
 export function ResetPassword() {
   const { clearPasswordRecovery } = useAuth();
@@ -52,8 +53,7 @@ export function ResetPassword() {
           </>
         ) : (
           <form onSubmit={submit} className="mt-6 space-y-3">
-            <input
-              type="password"
+            <PasswordInput
               required
               autoComplete="new-password"
               placeholder="Neues Passwort"
@@ -61,8 +61,7 @@ export function ResetPassword() {
               onChange={(e) => setPassword(e.target.value)}
               className="input"
             />
-            <input
-              type="password"
+            <PasswordInput
               required
               autoComplete="new-password"
               placeholder="Neues Passwort wiederholen"

@@ -3,6 +3,7 @@ import { supabase } from '../../lib/supabase';
 import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { ErrorNote } from '../../components/ErrorNote';
 import { useTipoffLoader } from '../../hooks/useTipoffLoader';
+import { PasswordInput } from '../../components/PasswordInput';
 import { useAuth } from '../../context/AuthContext';
 import type { Team } from '../../types/database';
 
@@ -161,10 +162,9 @@ function AddTrainerForm({ team, onChanged, onClose }: { team: Team; onChanged: (
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          <input
+          <PasswordInput
             className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
             placeholder="Passwort (nur für neuen Login, mind. 8 Zeichen)"
-            type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />

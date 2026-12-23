@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { ErrorNote } from '../components/ErrorNote';
 import { CodeInput } from '../components/CodeInput';
+import { PasswordInput } from '../components/PasswordInput';
 import { useScrollResetOnChange } from '../hooks/useScrollResetOnChange';
 import { IconCalendar, IconTeam, IconJersey, IconClipboard } from '../components/NavIcons';
 
@@ -205,8 +206,7 @@ function TrainerLogin({ onBack, onForgotPassword }: { onBack: () => void; onForg
           onChange={(e) => setEmail(e.target.value)}
           className="input"
         />
-        <input
-          type="password"
+        <PasswordInput
           required
           autoComplete="current-password"
           placeholder="Passwort"
