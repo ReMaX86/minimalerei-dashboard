@@ -496,15 +496,23 @@ export function GameStatsTracker() {
     (next: string[]) => {
       setOnCourtIds(next);
       if (!gameId) return;
+      // team_id explizit setzen statt "default current_team_id()": die
+      // löst über das eigene Trainer-Heimteam auf, nicht über das Team
+      // dieses Spiels — ein Mehr-Team-Trainer, der gerade Statistiken für
+      // eine ANDERE Mannschaft trackt, würde die Zeile sonst fälschlich
+      // mit seinem Heimteam stempeln (siehe game_squad-Bug, gleiche Ursache).
       supabase
         .from('game_court_state')
-        .upsert({ game_id: gameId, on_court_player_ids: next, updated_at: new Date().toISOString() }, { onConflict: 'game_id' })
+        .upsert(
+          { game_id: gameId, on_court_player_ids: next, updated_at: new Date().toISOString(), team_id: activeTeamId },
+          { onConflict: 'game_id' }
+        )
         .then(({ error: upsertError }) => {
           if (upsertError) setError('Aufstellung konnte nicht gespeichert werden.');
         });
       supabase
         .from('game_lineup_log')
-        .insert({ game_id: gameId, on_court_player_ids: next })
+        .insert({ game_id: gameId, on_court_player_ids: next, team_id: activeTeamId })
         .select()
         .single()
         .then(({ data, error: logError }) => {
@@ -515,7 +523,7 @@ export function GameStatsTracker() {
           }
         });
     },
-    [gameId]
+    [gameId, activeTeamId]
   );
 
   function toggleStarter(id: string) {
@@ -654,7 +662,7 @@ export function GameStatsTracker() {
     try {
       const { data, error: insertError } = await supabase
         .from('game_stat_events')
-        .insert({ game_id: gameId, team, player_id: playerId, quarter, stat_type: statType, created_by_name: myName })
+        .insert({ game_id: gameId, team, player_id: playerId, quarter, stat_type: statType, created_by_name: myName, team_id: activeTeamId })
         .select()
         .single();
       if (insertError) throw insertError;
@@ -881,7 +889,7 @@ export function GameStatsTracker() {
       if (delError) throw delError;
       const toInsert = Object.entries(numberDrafts)
         .filter(([, v]) => v.trim() !== '')
-        .map(([playerId, v]) => ({ game_id: gameId, player_id: playerId, number: Number(v) }));
+        .map(([playerId, v]) => ({ game_id: gameId, player_id: playerId, number: Number(v), team_id: activeTeamId }));
       if (toInsert.length > 0) {
         const { error: insertError } = await supabase.from('game_player_numbers').insert(toInsert);
         if (insertError) throw insertError;

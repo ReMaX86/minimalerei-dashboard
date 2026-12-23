@@ -261,10 +261,17 @@ export function NextGameSquadCard({ game, label = 'NÄCHSTER SPIELTAG' }: { game
     setTogglingId(playerId);
     setError(null);
     try {
+      // team_id explizit setzen statt auf "default current_team_id()" zu
+      // vertrauen: current_team_id() löst über das eigene Trainer-Team auf,
+      // nicht über das Team des Spiels — ein Vereins-Admin mit eigenem
+      // Heimteam (z. B. Herren), der den Kader einer ANDEREN Mannschaft
+      // (z. B. U14) pflegt, würde die Zeile sonst fälschlich mit seinem
+      // eigenen Team stempeln. Die betroffenen Spieler sähen sich dann
+      // wegen der team-scoped RLS-Regel nicht im eigenen Kader.
       const { error: upsertError } = await supabase
         .from('game_squad')
         .upsert(
-          { game_id: game.id, player_id: playerId, is_selected: willSelect, confirmation: 'pending' },
+          { game_id: game.id, player_id: playerId, is_selected: willSelect, confirmation: 'pending', team_id: game.team_id },
           { onConflict: 'game_id,player_id' }
         );
       if (upsertError) throw upsertError;
