@@ -394,7 +394,7 @@ function CourtAvatar({ player, number, points, fouls }: { player: Player; number
 export function GameStatsTracker() {
   const { gameId } = useParams<{ gameId: string }>();
   const navigate = useNavigate();
-  const { isAdmin, trainer, player, viewer, activeTeamId } = useAuth();
+  const { isAdmin, trainer, player, viewer } = useAuth();
   const myName = trainer?.name ?? player?.name ?? viewer?.name ?? 'Unbekannt';
 
   const [game, setGame] = useState<Game | null>(null);
@@ -470,10 +470,19 @@ export function GameStatsTracker() {
   const quarter = game?.current_quarter ?? 1;
   const heartbeatInterval = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  // Team des Spiels (game.team_id) statt des global ausgewählten
+  // activeTeamId — der bleibt auf dem zuletzt im Kopf-Umschalter gewählten
+  // Team stehen und muss beim Öffnen des Trackers für ein ANDERES Team
+  // (Mehr-Team-Trainer) nicht zufällig übereinstimmen. Sonst würde hier das
+  // Roster der falschen Mannschaft geladen und jede gespeicherte Zeile
+  // (game_stat_events/game_court_state/…) fälschlich mit dem falschen Team
+  // gestempelt — exakt der Bug, der die Kader-Anzeige vorher kaputt machte.
+  const gameTeamId = game?.team_id ?? null;
+
   const loadPlayersAndEvents = useCallback(async () => {
-    if (!gameId) return;
+    if (!gameId || !gameTeamId) return;
     const [playersRes, eventsRes, squadRes, courtRes, numbersRes, lineupLogRes] = await Promise.all([
-      supabase.from('players').select('*').eq('team_id', activeTeamId).eq('is_active', true).order('name'),
+      supabase.from('players').select('*').eq('team_id', gameTeamId).eq('is_active', true).order('name'),
       supabase.from('game_stat_events').select('*').eq('game_id', gameId).order('created_at'),
       supabase.from('game_squad').select('player_id').eq('game_id', gameId).eq('is_selected', true),
       supabase.from('game_court_state').select('*').eq('game_id', gameId).maybeSingle(),
@@ -490,7 +499,7 @@ export function GameStatsTracker() {
         ((numbersRes.data as Pick<GamePlayerNumber, 'player_id' | 'number'>[]) ?? []).map((r) => [r.player_id, r.number])
       )
     );
-  }, [gameId, activeTeamId]);
+  }, [gameId, gameTeamId]);
 
   const persistOnCourt = useCallback(
     (next: string[]) => {
@@ -504,7 +513,7 @@ export function GameStatsTracker() {
       supabase
         .from('game_court_state')
         .upsert(
-          { game_id: gameId, on_court_player_ids: next, updated_at: new Date().toISOString(), team_id: activeTeamId },
+          { game_id: gameId, on_court_player_ids: next, updated_at: new Date().toISOString(), team_id: gameTeamId },
           { onConflict: 'game_id' }
         )
         .then(({ error: upsertError }) => {
@@ -512,7 +521,7 @@ export function GameStatsTracker() {
         });
       supabase
         .from('game_lineup_log')
-        .insert({ game_id: gameId, on_court_player_ids: next, team_id: activeTeamId })
+        .insert({ game_id: gameId, on_court_player_ids: next, team_id: gameTeamId })
         .select()
         .single()
         .then(({ data, error: logError }) => {
@@ -523,7 +532,7 @@ export function GameStatsTracker() {
           }
         });
     },
-    [gameId, activeTeamId]
+    [gameId, gameTeamId]
   );
 
   function toggleStarter(id: string) {
@@ -662,7 +671,7 @@ export function GameStatsTracker() {
     try {
       const { data, error: insertError } = await supabase
         .from('game_stat_events')
-        .insert({ game_id: gameId, team, player_id: playerId, quarter, stat_type: statType, created_by_name: myName, team_id: activeTeamId })
+        .insert({ game_id: gameId, team, player_id: playerId, quarter, stat_type: statType, created_by_name: myName, team_id: gameTeamId })
         .select()
         .single();
       if (insertError) throw insertError;
@@ -889,7 +898,7 @@ export function GameStatsTracker() {
       if (delError) throw delError;
       const toInsert = Object.entries(numberDrafts)
         .filter(([, v]) => v.trim() !== '')
-        .map(([playerId, v]) => ({ game_id: gameId, player_id: playerId, number: Number(v), team_id: activeTeamId }));
+        .map(([playerId, v]) => ({ game_id: gameId, player_id: playerId, number: Number(v), team_id: gameTeamId }));
       if (toInsert.length > 0) {
         const { error: insertError } = await supabase.from('game_player_numbers').insert(toInsert);
         if (insertError) throw insertError;

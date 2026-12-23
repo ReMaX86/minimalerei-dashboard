@@ -397,6 +397,11 @@ export function NextGameCard({
 
           {live && (
             <>
+              {activeStatsHolder && (
+                <p className="text-center text-[13px] text-to-text2">
+                  <span className="font-semibold text-to-text">{activeStatsHolder}</span> trackt gerade
+                </p>
+              )}
               <div className="flex items-center justify-between gap-3 rounded-to-lg bg-to-bg px-4 py-3.5">
                 <span className="flex flex-col gap-1">
                   <span className="to-label">TBW</span>
@@ -424,8 +429,12 @@ export function NextGameCard({
                 </span>
               </div>
               {activeStatsHolder ? (
+                // Öffnet den Tracker auch für alle anderen — dort kann man
+                // mit "Trotzdem übernehmen" die laufende Session beenden und
+                // selbst weitertracken (siehe GameStatsTracker.tsx), daher
+                // nicht als reines "nur ansehen" beschriften.
                 <Link to={`/stats/${game.id}`} className="btn-secondary flex !h-[50px] w-full items-center justify-center text-[15px]">
-                  Live-Ticker öffnen
+                  Tracking übernehmen
                 </Link>
               ) : (
                 <Link to={`/stats/${game.id}`} className="btn-primary flex !h-[54px] w-full items-center justify-center text-base">
