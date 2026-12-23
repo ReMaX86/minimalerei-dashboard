@@ -153,7 +153,27 @@ function AssignFineSheet({
   );
 }
 
+function ChevronDownIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`shrink-0 text-to-textDisabled transition-transform duration-150 ${className ?? ''}`}
+      aria-hidden="true"
+    >
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  );
+}
+
 function CatalogSection({ catalog, teamId, onChange }: { catalog: FineCatalogEntry[]; teamId: string; onChange: () => void }) {
+  const [expanded, setExpanded] = useState(false);
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState('');
   const [amount, setAmount] = useState('');
@@ -178,32 +198,43 @@ function CatalogSection({ catalog, teamId, onChange }: { catalog: FineCatalogEnt
 
   return (
     <div className="card flex flex-col gap-3 !p-4">
-      <div className="flex items-center justify-between">
-        <span className="to-label">KATALOG</span>
-        <button type="button" className="text-[13px] font-semibold text-to-accent" onClick={() => setAdding((a) => !a)}>
-          {adding ? 'Fertig' : '+ Vorlage'}
-        </button>
-      </div>
-      {catalog.length === 0 && !adding && <p className="text-[13px] text-to-text3">Noch keine Vorlagen — Strafen lassen sich auch ohne Vorlage frei vergeben.</p>}
-      {catalog.map((c) => (
-        <div key={c.id} className="flex items-center justify-between gap-2">
-          <span className="truncate text-[14px] text-to-text">{c.label}</span>
-          <div className="flex shrink-0 items-center gap-3">
-            <span className="to-data text-[13px] text-to-text2">{fmtEuro(c.default_amount)}</span>
-            <button type="button" onClick={() => deleteEntry(c.id)} className="text-to-text3" aria-label="Vorlage löschen">
-              <TrashIcon />
+      <button type="button" className="flex items-center justify-between gap-2" onClick={() => setExpanded((e) => !e)}>
+        <span className="flex items-center gap-1.5 to-label">
+          KATALOG
+          <span className="text-to-text3">({catalog.length})</span>
+        </span>
+        <ChevronDownIcon className={expanded ? 'rotate-180' : ''} />
+      </button>
+
+      {expanded && (
+        <>
+          <div className="flex justify-end">
+            <button type="button" className="text-[13px] font-semibold text-to-accent" onClick={() => setAdding((a) => !a)}>
+              {adding ? 'Fertig' : '+ Vorlage'}
             </button>
           </div>
-        </div>
-      ))}
-      {adding && (
-        <div className="flex flex-col gap-2 border-t border-to-divider pt-3">
-          <input className="input" placeholder="Bezeichnung" value={label} onChange={(e) => setLabel(e.target.value)} />
-          <input className="input" inputMode="decimal" placeholder="Betrag in €" value={amount} onChange={(e) => setAmount(e.target.value)} />
-          <button type="button" disabled={saving} className="btn-secondary !h-[42px] text-[14px]" onClick={addEntry}>
-            Hinzufügen
-          </button>
-        </div>
+          {catalog.length === 0 && !adding && <p className="text-[13px] text-to-text3">Noch keine Vorlagen — Strafen lassen sich auch ohne Vorlage frei vergeben.</p>}
+          {catalog.map((c) => (
+            <div key={c.id} className="flex items-center justify-between gap-2">
+              <span className="truncate text-[14px] text-to-text">{c.label}</span>
+              <div className="flex shrink-0 items-center gap-3">
+                <span className="to-data text-[13px] text-to-text2">{fmtEuro(c.default_amount)}</span>
+                <button type="button" onClick={() => deleteEntry(c.id)} className="text-to-text3" aria-label="Vorlage löschen">
+                  <TrashIcon />
+                </button>
+              </div>
+            </div>
+          ))}
+          {adding && (
+            <div className="flex flex-col gap-2 border-t border-to-divider pt-3">
+              <input className="input" placeholder="Bezeichnung" value={label} onChange={(e) => setLabel(e.target.value)} />
+              <input className="input" inputMode="decimal" placeholder="Betrag in €" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <button type="button" disabled={saving} className="btn-secondary !h-[42px] text-[14px]" onClick={addEntry}>
+                Hinzufügen
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
