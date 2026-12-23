@@ -21,6 +21,7 @@ import { PlayerProfiles } from './pages/PlayerProfiles';
 import { GameStatsTracker } from './pages/GameStatsTracker';
 import { LiveGame } from './pages/LiveGame';
 import { TeamCash } from './pages/TeamCash';
+import { Fines } from './pages/Fines';
 
 // Abstand unten — DESIGN.md/elements/08-menueleiste/PROMPT.md: die Leiste
 // selbst ist 60px hoch (padding:7px + 44px-Ziele + Rand), + 34px Luft, damit
@@ -223,6 +224,7 @@ export default function App() {
         <Route path="/stats/:gameId" element={<GameStatsTracker />} />
         <Route path="/live/:gameId" element={<LiveGame />} />
         <Route path="/kasse" element={flags.team_cash ? <TeamCash /> : <Navigate to="/" replace />} />
+        <Route path="/strafen" element={flags.fines ? <Fines /> : <Navigate to="/" replace />} />
         <Route
           path="/admin"
           element={

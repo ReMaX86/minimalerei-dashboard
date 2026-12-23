@@ -17,7 +17,7 @@ import { LastResultCard } from '../components/LastResultCard';
 import { TeamCashCard } from '../components/TeamCashCard';
 import { OfficiatingDutyCard } from '../components/OfficiatingDutyCard';
 import { usePushStatus } from '../hooks/usePushStatus';
-import { hasKickedOff } from '../lib/format';
+import { fmtEuro, hasKickedOff } from '../lib/format';
 import { nextTrainingOccurrences } from '../lib/trainingSchedule';
 import { computeReminders, type ReminderItem } from '../lib/reminders';
 import { pendingWasherFor } from '../lib/trikots';
@@ -98,6 +98,7 @@ interface DashboardData {
   liveScore: { us: number; opponent: number } | null;
   liveQuarter: number | null;
   teamCash: { balance: number; deltaThisMonth: number; sparkline: number[] } | null;
+  openFinesTotal: number;
 }
 
 function BellIcon() {
@@ -633,6 +634,19 @@ export function Dashboard() {
         teamCash = { balance, deltaThisMonth, sparkline };
       }
 
+      // Banner "Offene Strafen": nur für Spieler, nur ihre eigenen offenen
+      // (noch nicht bezahlten) Strafen — siehe fine_assignments.paid_at in
+      // Migration 0103.
+      let openFinesTotal = 0;
+      if (flags.fines && role === 'player' && player?.id) {
+        const { data: openFineRows } = await supabase
+          .from('fine_assignments')
+          .select('amount')
+          .eq('player_id', player.id)
+          .is('paid_at', null);
+        openFinesTotal = ((openFineRows as { amount: number }[] | null) ?? []).reduce((sum, r) => sum + Number(r.amount), 0);
+      }
+
       if (cancelled) return;
 
       if (gameRes.error || trikotRes.error || trikotWashRes.error) {
@@ -670,7 +684,8 @@ export function Dashboard() {
         lastScoreEvent,
         liveScore,
         liveQuarter,
-        teamCash
+        teamCash,
+        openFinesTotal
       });
     }
 
@@ -691,6 +706,7 @@ export function Dashboard() {
     flags.kits,
     flags.reminders,
     flags.team_cash,
+    flags.fines,
     absenceVersion,
     trainingVersion,
     squadResponseVersion,
@@ -899,6 +915,27 @@ export function Dashboard() {
           unten zu entdecken. */}
       {flags.push_notifications && (pushStatus === 'unsubscribed' || pushStatus === 'denied') && (
         <PushNotificationCard status={pushStatus} onChange={refreshPushStatus} />
+      )}
+
+      {/* Offene Strafen — direkt unter dem Kopf, damit sie nicht übersehen
+          werden (siehe Strafenkatalog-Konzept: offene Strafen sollen sich
+          beim Spieler "stapeln", bis sie bezahlt sind). */}
+      {flags.fines && role === 'player' && data.openFinesTotal > 0 && (
+        <Link
+          to="/strafen"
+          className="flex items-center gap-3 rounded-to-lg border border-to-dangerFrame bg-to-dangerSoft px-4 py-3.5 text-to-text"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-to-danger text-to-onAccent">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 3v18" />
+              <path d="M6 4.2 16 7l-10 2.8z" />
+            </svg>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[14px] font-semibold text-to-text">Du hast offene Strafen</span>
+            <span className="block text-[12px] text-to-text2">{fmtEuro(data.openFinesTotal)} noch offen — antippen für Details</span>
+          </span>
+        </Link>
       )}
 
       {/* Meldungen/Erinnerungen — auf Nutzerwunsch ganz nach oben, direkt

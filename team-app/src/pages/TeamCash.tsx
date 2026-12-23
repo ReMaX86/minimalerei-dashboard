@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
+import { useFeatureFlags } from '../context/FeatureFlagsContext';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { ErrorNote } from '../components/ErrorNote';
 import { Sparkline } from '../components/TeamCashCard';
@@ -182,6 +183,7 @@ function BookingSheet({
 export function TeamCash() {
   const navigate = useNavigate();
   const { activeTeamId, isAdmin, trainer, player } = useAuth();
+  const { flags } = useFeatureFlags();
   const [rows, setRows] = useState<TeamCashTransaction[]>([]);
   const [players, setPlayers] = useState<Player[]>([]);
   const [loading, setLoading] = useState(true);
@@ -273,6 +275,12 @@ export function TeamCash() {
                 <Sparkline values={sparkline} width={140} height={52} />
               </div>
             </div>
+
+            {flags.fines && (
+              <Link to="/strafen" className="self-start text-[13px] font-semibold text-to-accent">
+                Strafenkatalog ansehen →
+              </Link>
+            )}
 
             {isAdmin && (
               <button type="button" className="btn-primary w-full text-base" onClick={() => setSheetOpen(true)}>

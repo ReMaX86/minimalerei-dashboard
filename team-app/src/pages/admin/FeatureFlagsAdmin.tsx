@@ -54,6 +54,7 @@ const FEATURES: FeatureRow[] = [
   { id: 'absences', group: 1, name: FEATURE_LABELS.absences.label, staticSub: 'SPIELER TRAGEN SELBST EIN', keep: 'Eingetragene Abwesenheiten' },
   { id: 'carpool', group: 1, name: FEATURE_LABELS.carpool.label },
   { id: 'team_cash', group: 1, name: FEATURE_LABELS.team_cash.label, staticSub: 'KASSENSTAND UND BUCHUNGEN', keep: 'Die komplette Buchungshistorie' },
+  { id: 'fines', group: 1, name: FEATURE_LABELS.fines.label, staticSub: 'VERGABE UND KATALOG', keep: 'Katalog und Historie vergebener Strafen' },
   { id: 'announcements', group: 2, name: FEATURE_LABELS.announcements.label, keep: 'Laufende und beendete Meldungen' },
   { id: 'push_notifications', group: 2, name: FEATURE_LABELS.push_notifications.label, detail: 'push' },
   { id: 'reminders', group: 2, name: FEATURE_LABELS.reminders.label, needs: 'push_notifications', needsLabel: 'BRAUCHT PUSH', detail: 'reminders' }

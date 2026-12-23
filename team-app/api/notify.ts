@@ -1921,6 +1921,83 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return;
     }
 
+    // Elfte Benachrichtigungsart: Strafe vergeben (Strafenkatalog, Migration
+    // 0103). Geht nur an den betroffenen Spieler, nicht ans ganze Team —
+    // anders als Live-Ticker/Dreier-Push, die an die ganze Mannschaft gehen.
+    case 'fine-assigned': {
+      const fineId = record.fine_assignment_id as string | undefined;
+      const testUserId = record.test_user_id as string | undefined;
+      if (!fineId) {
+        res.status(400).json({ error: 'Keine fine_assignment_id im Webhook-Payload.' });
+        return;
+      }
+
+      const { data: fine, error: queryError } = await supabase
+        .from('fine_assignments')
+        .select('player_id, label, amount')
+        .eq('id', fineId)
+        .maybeSingle();
+      if (queryError) {
+        // eslint-disable-next-line no-console
+        console.error('notify[fine-assigned] query error', queryError);
+        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: queryError.message, code: queryError.code });
+        return;
+      }
+      if (!fine) {
+        res.status(200).json({ skipped: 'fine_not_found' });
+        return;
+      }
+
+      const { data: finePlayer, error: playerError } = await supabase.from('players').select('name').eq('id', fine.player_id).maybeSingle();
+      if (playerError) {
+        // eslint-disable-next-line no-console
+        console.error('notify[fine-assigned] query error', playerError);
+        res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: playerError.message, code: playerError.code });
+        return;
+      }
+
+      let authUserIds: string[];
+      if (testUserId) {
+        authUserIds = [testUserId];
+      } else {
+        const linksRes = await supabase.from('player_auth_links').select('auth_user_id').eq('player_id', fine.player_id);
+        if (linksRes.error) {
+          // eslint-disable-next-line no-console
+          console.error('notify[fine-assigned] query error', linksRes.error);
+          res.status(500).json({ error: 'Daten konnten nicht geladen werden.', details: linksRes.error.message, code: linksRes.error.code });
+          return;
+        }
+        authUserIds = ((linksRes.data as { auth_user_id: string }[] | null) ?? []).map((r) => r.auth_user_id);
+      }
+      if (authUserIds.length === 0) {
+        res.status(200).json({ sent: 0, reason: 'player_not_linked' });
+        return;
+      }
+
+      const { data: subs, error: loadError } = await supabase
+        .from('push_subscriptions')
+        .select('id, user_id, endpoint, p256dh, auth_key')
+        .in('user_id', authUserIds);
+      if (loadError) {
+        // eslint-disable-next-line no-console
+        console.error('notify[fine-assigned] load error', loadError);
+        res.status(500).json({ error: 'push_subscriptions konnten nicht geladen werden.', details: loadError.message, code: loadError.code });
+        return;
+      }
+
+      const firstName = finePlayer?.name?.split(' ')[0] ?? 'Du';
+      const amountText = Number(fine.amount).toFixed(2).replace('.', ',');
+      const payload = JSON.stringify({
+        title: 'Neue Strafe',
+        body: `${firstName}, du hast eine neue Strafe: ${fine.label} (${amountText} €).`,
+        url: '/'
+      });
+      const { sent, staleIds } = await broadcastPush((subs as PushSubRow[]) ?? [], payload);
+      await cleanupStale(supabase, staleIds);
+      res.status(200).json({ sent, removed: staleIds.length, total: (subs ?? []).length });
+      return;
+    }
+
     default:
       res.status(400).json({ error: `Unbekannter Notification-Typ: ${kind ?? '(keiner)'}` });
       return;

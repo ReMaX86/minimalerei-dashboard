@@ -16,7 +16,8 @@ export type FeatureKey =
   | 'kits'
   | 'team_stats'
   | 'reminders'
-  | 'team_cash';
+  | 'team_cash'
+  | 'fines';
 
 export const FEATURE_LABELS: Record<FeatureKey, { label: string; description: string }> = {
   push_notifications: {
@@ -69,6 +70,11 @@ export const FEATURE_LABELS: Record<FeatureKey, { label: string; description: st
   team_cash: {
     label: 'Mannschaftskasse',
     description: 'Kassenstand und Buchungshistorie (Beiträge, Ausrüstung, Strafen, …) — für alle sichtbar, buchen können nur Trainer.'
+  },
+  fines: {
+    label: 'Strafenkatalog',
+    description:
+      'Trainer vergeben Strafen an Spieler (Push-Benachrichtigung) — offen bis sie als bezahlt markiert werden, dann landen sie automatisch in der Mannschaftskasse.'
   }
 };
 
@@ -687,6 +693,34 @@ export interface TeamCashTransaction {
   player_id: string | null;
   booked_by_name: string;
   created_at: string;
+}
+
+// Strafenkatalog (Migration 0103) — fine_catalog sind wiederverwendbare,
+// pro Team frei verwaltbare Vorlagen (nur zum schnelleren Vergeben, keine
+// Historie). fine_assignments sind die tatsächlich vergebenen Strafen:
+// label/amount sind eine Kopie der Vorlage zum Vergabezeitpunkt (kein FK),
+// damit eine später geänderte/gelöschte Vorlage die Historie nicht verändert.
+// paid_at ist null solange offen — erst "Als bezahlt markieren"
+// (mark_fine_paid RPC) erzeugt die zugehörige Teamkassen-Buchung.
+export interface FineCatalogEntry {
+  id: string;
+  team_id: string;
+  label: string;
+  default_amount: number;
+  created_at: string;
+}
+
+export interface FineAssignment {
+  id: string;
+  team_id: string;
+  player_id: string;
+  label: string;
+  amount: number;
+  note: string;
+  assigned_by_name: string;
+  assigned_at: string;
+  paid_at: string | null;
+  team_cash_transaction_id: string | null;
 }
 
 export type GameResult = 'sieg' | 'niederlage' | 'unentschieden';
