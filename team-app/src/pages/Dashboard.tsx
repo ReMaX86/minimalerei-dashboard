@@ -709,9 +709,21 @@ export function Dashboard() {
             ...prev,
             nextGame: {
               ...prev.nextGame,
-              final_score_us: gameRes.data?.final_score_us ?? prev.nextGame.final_score_us,
-              final_score_opponent: gameRes.data?.final_score_opponent ?? prev.nextGame.final_score_opponent,
-              stats_finalized_at: gameRes.data?.stats_finalized_at ?? prev.nextGame.stats_finalized_at,
+              // "?? prev..." statt direkt gameRes.data?.feld: das würde ein
+              // frisches, aber legitim NULL gewordenes Feld (z. B.
+              // stats_finalized_at nach "Fortsetzen" in GameStatsTracker.tsx,
+              // reopen_game_stats() setzt es zurück auf null) fälschlich
+              // durch den alten, noch gesetzten Wert ersetzen — die Karte
+              // blieb dann für immer auf "Spiel beendet" hängen, bis zum
+              // nächsten vollständigen Neuladen. Nur zurückfallen, wenn die
+              // Abfrage selbst gar keine Zeile lieferte (Spiel gelöscht o.ä.).
+              ...(gameRes.data
+                ? {
+                    final_score_us: gameRes.data.final_score_us,
+                    final_score_opponent: gameRes.data.final_score_opponent,
+                    stats_finalized_at: gameRes.data.stats_finalized_at
+                  }
+                : null),
               stats_corrected_at: correctedAt ?? prev.nextGame.stats_corrected_at
             },
             activeStatsHolder: holder,
