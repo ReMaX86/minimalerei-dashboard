@@ -654,10 +654,7 @@ export function Dashboard() {
   const lastSeenCorrectedAtRef = useRef<string | null | undefined>(undefined);
   const correctedBadgeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const refreshLiveScore = useCallback(async () => {
-    if (!nextGameIsLive || !data?.nextGame) return;
-    const gameId = data.nextGame.id;
-    setRefreshingLive(true);
+  const refreshLiveScoreInner = useCallback(async (gameId: string) => {
     const [gameRes, sessionRes, lastScoreRes] = await Promise.all([
       supabase.from('games').select('final_score_us, final_score_opponent, stats_finalized_at, stats_corrected_at').eq('id', gameId).maybeSingle(),
       supabase.from('game_stat_sessions').select('holder_name, last_heartbeat').eq('game_id', gameId).maybeSingle(),
@@ -728,8 +725,24 @@ export function Dashboard() {
           }
         : prev
     );
-    setRefreshingLive(false);
-  }, [nextGameIsLive, data?.nextGame]);
+  }, []);
+
+  const refreshLiveScore = useCallback(async () => {
+    if (!nextGameIsLive || !data?.nextGame) return;
+    setRefreshingLive(true);
+    try {
+      await refreshLiveScoreInner(data.nextGame.id);
+    } catch {
+      // Ein einzelner fehlgeschlagener Poll (z. B. kurzer Netzwerkaussetzer)
+      // darf den "Aktualisieren"-Button nicht dauerhaft auf "Aktualisiert…"
+      // hängen lassen — ohne dieses catch/finally blieb refreshingLive bei
+      // einem Fehler für immer true, der Button war dann komplett tot und
+      // auch der nächste automatische Poll änderte daran nichts, weil die
+      // Anzeige nie wieder aktualisiert wurde.
+    } finally {
+      setRefreshingLive(false);
+    }
+  }, [nextGameIsLive, data?.nextGame, refreshLiveScoreInner]);
 
   useEffect(() => () => {
     if (correctedBadgeTimer.current) clearTimeout(correctedBadgeTimer.current);
