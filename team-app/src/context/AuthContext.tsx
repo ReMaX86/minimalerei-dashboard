@@ -8,9 +8,14 @@ import {
   type ReactNode
 } from 'react';
 import { supabase } from '../lib/supabase';
-import type { Player, Trainer, Viewer } from '../types/database';
+import type { ClubSummary, Player, Trainer, Viewer } from '../types/database';
 
-type Role = 'loading' | 'guest' | 'trainer' | 'player' | 'viewer';
+// 'unprovisioned': eine echte (nicht-anonyme) Supabase-Auth-Sitzung besteht,
+// aber es gibt noch keine trainers/players/viewers-Zeile dazu — der Fall
+// direkt nach der Selbstanmeldung (E-Mail bestätigt), bevor der neue Verein
+// angelegt wurde. Ein anonymer Nutzer (Zugangscode-Login) landet weiterhin
+// auf 'guest', wenn der Code noch nicht eingelöst ist.
+type Role = 'loading' | 'guest' | 'unprovisioned' | 'trainer' | 'player' | 'viewer';
 
 export interface MyTeam {
   team_id: string;
@@ -33,10 +38,14 @@ interface AuthState {
   activeTeamId: string | null;
   setActiveTeamId: (teamId: string) => void;
   clubName: string | null;
+  club: ClubSummary | null;
+  isPlatformAdmin: boolean;
   passwordRecovery: boolean;
   clearPasswordRecovery: () => void;
   loginTrainer: (email: string, password: string) => Promise<void>;
   redeemCode: (code: string) => Promise<void>;
+  signUpForClubCreation: (email: string, password: string) => Promise<{ hasSession: boolean }>;
+  createClub: (clubName: string, displayName: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshPlayer: () => Promise<void>;
   refreshTrainer: () => Promise<void>;
@@ -55,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [myTeams, setMyTeams] = useState<MyTeam[]>([]);
   const [activeTeamId, setActiveTeamIdState] = useState<string | null>(null);
   const [clubName, setClubName] = useState<string | null>(null);
+  const [club, setClub] = useState<ClubSummary | null>(null);
 
   const setActiveTeamId = useCallback((teamId: string) => {
     setActiveTeamIdState(teamId);
@@ -76,11 +86,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loadTeamsAndClub = useCallback(async () => {
     const [{ data: teamsData }, { data: clubRow }] = await Promise.all([
       supabase.rpc('list_my_teams'),
-      supabase.from('clubs').select('name').maybeSingle()
+      supabase.from('clubs').select('name, plan_status, trial_ends_at').maybeSingle()
     ]);
     return {
       teams: (teamsData ?? []) as MyTeam[],
-      clubName: (clubRow as { name: string } | null)?.name ?? null
+      club: clubRow as ClubSummary | null
     };
   }, []);
 
@@ -110,12 +120,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMyTeams([]);
       setActiveTeamIdState(null);
       setClubName(null);
+      setClub(null);
       return;
     }
 
     const { data: trainerRow } = await supabase
       .from('trainers')
-      .select('id, name, email, club_id, team_id, is_club_admin, must_change_password')
+      .select('id, name, email, club_id, team_id, is_club_admin, must_change_password, is_platform_admin')
       .eq('id', session.user.id)
       .maybeSingle();
 
@@ -125,9 +136,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setViewer(null);
       setRole('trainer');
 
-      const { teams, clubName: name } = await loadTeamsAndClub();
+      const { teams, club: clubRow } = await loadTeamsAndClub();
       setMyTeams(teams);
-      setClubName(name);
+      setClubName(clubRow?.name ?? null);
+      setClub(clubRow);
       setActiveTeamIdState(pickActiveTeamId(teams));
       return;
     }
@@ -153,9 +165,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // liefert hier immer genau einen Eintrag) — kein Team-Wechsler
         // nötig, aber Admin-Unterseiten brauchen trotzdem ein aktives Team
         // (für einen spielenden Co-Trainer, is_admin).
-        const { teams, clubName: name } = await loadTeamsAndClub();
+        const { teams, club: clubRow } = await loadTeamsAndClub();
         setMyTeams(teams);
-        setClubName(name);
+        setClubName(clubRow?.name ?? null);
+        setClub(clubRow);
         setActiveTeamIdState(teams[0]?.team_id ?? (playerRow as Player).team_id);
         return;
       }
@@ -174,21 +187,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setTrainer(null);
         setPlayer(null);
         setRole('viewer');
-        const { teams, clubName: name } = await loadTeamsAndClub();
+        const { teams, club: clubRow } = await loadTeamsAndClub();
         setMyTeams(teams);
-        setClubName(name);
+        setClubName(clubRow?.name ?? null);
+        setClub(clubRow);
         setActiveTeamIdState(teams[0]?.team_id ?? (viewerRow as Viewer).team_id);
         return;
       }
     }
 
-    setRole('guest');
     setTrainer(null);
     setPlayer(null);
     setViewer(null);
     setMyTeams([]);
     setActiveTeamIdState(null);
     setClubName(null);
+    setClub(null);
+    // Eine echte (nicht-anonyme) Sitzung ohne jede Rolle ist eine frisch
+    // bestätigte Selbstanmeldung, die noch keinen Verein angelegt hat — ein
+    // anonymer Nutzer (Zugangscode-Login) ohne eingelösten Code bleibt
+    // dagegen 'guest' und sieht weiterhin das normale Anmelde-Formular.
+    setRole(session.user.is_anonymous ? 'guest' : 'unprovisioned');
   }, [loadTeamsAndClub, pickActiveTeamId]);
 
   useEffect(() => {
@@ -241,6 +260,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await resolveSession();
   }, [resolveSession]);
 
+  const signUpForClubCreation = useCallback(async (email: string, password: string) => {
+    const { data, error } = await supabase.auth.signUp({ email, password });
+    if (error) throw error;
+    return { hasSession: !!data.session };
+  }, []);
+
+  const createClub = useCallback(
+    async (newClubName: string, displayName: string) => {
+      const { error } = await supabase.rpc('signup_create_club', {
+        p_club_name: newClubName,
+        p_display_name: displayName
+      });
+      if (error) throw error;
+      await resolveSession();
+    },
+    [resolveSession]
+  );
+
   const logout = useCallback(async () => {
     await supabase.auth.signOut();
     setRole('guest');
@@ -250,6 +287,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMyTeams([]);
     setActiveTeamIdState(null);
     setClubName(null);
+    setClub(null);
   }, []);
 
   const refreshPlayer = useCallback(async () => {
@@ -262,7 +300,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!trainer) return;
     const { data } = await supabase
       .from('trainers')
-      .select('id, name, email, club_id, team_id, is_club_admin, must_change_password')
+      .select('id, name, email, club_id, team_id, is_club_admin, must_change_password, is_platform_admin')
       .eq('id', trainer.id)
       .maybeSingle();
     if (data) setTrainer(data as Trainer);
@@ -272,6 +310,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // the normal player role/home screen, but get trainer-only permissions too.
   const isAdmin = role === 'trainer' || (role === 'player' && !!player?.is_admin);
   const isClubAdmin = role === 'trainer' && !!trainer?.is_club_admin;
+  const isPlatformAdmin = role === 'trainer' && !!trainer?.is_platform_admin;
 
   const value = useMemo(
     () => ({
@@ -285,10 +324,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       activeTeamId,
       setActiveTeamId,
       clubName,
+      club,
+      isPlatformAdmin,
       passwordRecovery,
       clearPasswordRecovery,
       loginTrainer,
       redeemCode,
+      signUpForClubCreation,
+      createClub,
       logout,
       refreshPlayer,
       refreshTrainer
@@ -304,10 +347,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       activeTeamId,
       setActiveTeamId,
       clubName,
+      club,
+      isPlatformAdmin,
       passwordRecovery,
       clearPasswordRecovery,
       loginTrainer,
       redeemCode,
+      signUpForClubCreation,
+      createClub,
       logout,
       refreshPlayer,
       refreshTrainer

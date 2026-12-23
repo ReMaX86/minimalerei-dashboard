@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ClubAdmin } from './admin/ClubAdmin';
+import { PlatformAdmin } from './admin/PlatformAdmin';
 import nextGameShot from '../assets/verwaltung/next-game.png';
 import lastResultShot from '../assets/verwaltung/last-result.png';
 import officiatingShot from '../assets/verwaltung/officiating.png';
@@ -15,7 +16,7 @@ import officiatingShot from '../assets/verwaltung/officiating.png';
 // Abteilungsleiter ohne eigene Mannschaft landet über App.tsx direkt und
 // ausschließlich hier.
 
-type Tab = 'start' | 'verein' | 'abo';
+type Tab = 'start' | 'verein' | 'abo' | 'plattform';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'start', label: 'Start' },
@@ -150,18 +151,68 @@ function VerwaltungStart() {
   );
 }
 
-function AboPlaceholder() {
+function daysUntil(iso: string): number {
+  const ms = new Date(iso).getTime() - Date.now();
+  return Math.max(0, Math.ceil(ms / (1000 * 60 * 60 * 24)));
+}
+
+function AboStatus() {
+  const { club } = useAuth();
+
+  if (!club) {
+    return (
+      <div className="rounded-to-xl border border-to-border bg-to-surface p-4 text-[13px] leading-relaxed text-to-text2">
+        Status konnte nicht geladen werden.
+      </div>
+    );
+  }
+
+  if (club.plan_status === 'active') {
+    return (
+      <div className="flex flex-col gap-3 rounded-to-xl border border-to-border bg-to-surface p-5">
+        <span className="to-label text-to-accent">STATUS</span>
+        <p className="text-[14px] font-semibold text-to-text">Aktiv</p>
+        <p className="text-[13px] leading-relaxed text-to-text2">
+          Euer Zugang ist uneingeschränkt aktiv. Abrechnung erfolgt aktuell manuell per Überweisung oder PayPal —
+          bei Fragen dazu einfach melden.
+        </p>
+      </div>
+    );
+  }
+
+  if (club.plan_status === 'suspended') {
+    return (
+      <div className="flex flex-col gap-3 rounded-to-xl border border-to-border bg-to-surface p-5">
+        <span className="to-label text-to-accent">STATUS</span>
+        <p className="text-[14px] font-semibold text-to-text">Gesperrt</p>
+        <p className="text-[13px] leading-relaxed text-to-text2">
+          Der Zugang für euren Verein ist aktuell pausiert — eure Trainer:innen, Spieler:innen und Eltern können die
+          App gerade nicht nutzen. Bitte meldet euch, um das wieder freizuschalten.
+        </p>
+      </div>
+    );
+  }
+
+  const daysLeft = club.trial_ends_at ? daysUntil(club.trial_ends_at) : null;
   return (
-    <div className="rounded-to-xl border border-to-border bg-to-surface p-4 text-[13px] leading-relaxed text-to-text2">
-      Abo- und Zahlungsverwaltung für den Verein folgt hier demnächst.
+    <div className="flex flex-col gap-3 rounded-to-xl border border-to-border bg-to-surface p-5">
+      <span className="to-label text-to-accent">STATUS</span>
+      <p className="text-[14px] font-semibold text-to-text">
+        Testphase{daysLeft !== null ? ` · noch ${daysLeft} ${daysLeft === 1 ? 'Tag' : 'Tage'}` : ''}
+      </p>
+      <p className="text-[13px] leading-relaxed text-to-text2">
+        Ihr könnt tipoff bis zum Ende der Testphase komplett kostenlos nutzen. Danach meldet euch einfach, um auf
+        eine bezahlte Nutzung umzustellen — Abrechnung läuft aktuell manuell per Überweisung oder PayPal.
+      </p>
     </div>
   );
 }
 
 export function Verwaltung() {
-  const { trainer, player, clubName } = useAuth();
+  const { trainer, player, clubName, isPlatformAdmin } = useAuth();
   const [tab, setTab] = useState<Tab>('start');
   const hasOwnTeam = !!(trainer?.team_id ?? player?.team_id);
+  const tabs = isPlatformAdmin ? [...TABS, { id: 'plattform' as const, label: 'Alle Vereine' }] : TABS;
 
   return (
     <div className="min-h-screen bg-to-bg">
@@ -187,7 +238,7 @@ export function Verwaltung() {
           className="mx-auto flex max-w-2xl gap-5 overflow-x-auto px-5 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           style={{ scrollSnapType: 'x proximity' }}
         >
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -207,7 +258,8 @@ export function Verwaltung() {
       <main className="mx-auto max-w-2xl px-5 py-5">
         {tab === 'start' && <VerwaltungStart />}
         {tab === 'verein' && <ClubAdmin />}
-        {tab === 'abo' && <AboPlaceholder />}
+        {tab === 'abo' && <AboStatus />}
+        {tab === 'plattform' && isPlatformAdmin && <PlatformAdmin />}
       </main>
     </div>
   );

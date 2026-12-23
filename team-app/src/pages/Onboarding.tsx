@@ -7,7 +7,7 @@ import { PasswordInput } from '../components/PasswordInput';
 import { useScrollResetOnChange } from '../hooks/useScrollResetOnChange';
 import { IconCalendar, IconTeam, IconJersey, IconClipboard } from '../components/NavIcons';
 
-type Step = 'intro' | 'welcome' | 'trainer-login' | 'trainer-forgot-password' | 'player-code';
+type Step = 'intro' | 'welcome' | 'trainer-login' | 'trainer-forgot-password' | 'player-code' | 'new-club-signup';
 
 const INTRO_SLIDES = [
   {
@@ -51,12 +51,19 @@ export function Onboarding() {
     <div className="relative flex min-h-screen flex-col overflow-hidden bg-to-bg text-to-text">
       <div className="relative mx-auto flex w-full max-w-md flex-1 flex-col justify-center px-6 py-10">
         {step === 'intro' && <Intro onDone={() => setStep('welcome')} />}
-        {step === 'welcome' && <Welcome onTrainer={() => setStep('trainer-login')} onPlayer={() => setStep('player-code')} />}
+        {step === 'welcome' && (
+          <Welcome
+            onTrainer={() => setStep('trainer-login')}
+            onPlayer={() => setStep('player-code')}
+            onNewClub={() => setStep('new-club-signup')}
+          />
+        )}
         {step === 'trainer-login' && (
           <TrainerLogin onBack={() => setStep('welcome')} onForgotPassword={() => setStep('trainer-forgot-password')} />
         )}
         {step === 'trainer-forgot-password' && <ForgotPassword onBack={() => setStep('trainer-login')} />}
         {step === 'player-code' && <PlayerCode onBack={() => setStep('welcome')} />}
+        {step === 'new-club-signup' && <NewClubSignup onBack={() => setStep('welcome')} />}
       </div>
       {(step === 'welcome' || step === 'player-code') && <CourtLines />}
     </div>
@@ -118,7 +125,15 @@ const WELCOME_FEATURES = [
   { label: 'Spielplan' }
 ];
 
-function Welcome({ onTrainer, onPlayer }: { onTrainer: () => void; onPlayer: () => void }) {
+function Welcome({
+  onTrainer,
+  onPlayer,
+  onNewClub
+}: {
+  onTrainer: () => void;
+  onPlayer: () => void;
+  onNewClub: () => void;
+}) {
   return (
     <div>
       <div className="flex items-center gap-2">
@@ -166,6 +181,9 @@ function Welcome({ onTrainer, onPlayer }: { onTrainer: () => void; onPlayer: () 
         <p className="text-center text-[13px] text-to-text3">Noch keinen Code? Dein Trainer schickt ihn dir.</p>
         <button className="btn-secondary w-full" onClick={onTrainer}>
           Ich bin Trainer
+        </button>
+        <button className="w-full text-center text-xs font-semibold text-to-text3 underline underline-offset-2" onClick={onNewClub}>
+          Neuen Verein anlegen
         </button>
       </div>
     </div>
@@ -325,6 +343,86 @@ function PlayerCode({ onBack }: { onBack: () => void }) {
         {error && <ErrorNote message={error} />}
         <button type="submit" disabled={busy || !code} className="btn-primary w-full">
           {busy ? 'Prüfe…' : 'Anmelden'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function NewClubSignup({ onBack }: { onBack: () => void }) {
+  const { signUpForClubCreation } = useAuth();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmSent, setConfirmSent] = useState(false);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const { hasSession } = await signUpForClubCreation(email, password);
+      // Ist eine Sitzung sofort da (E-Mail-Bestätigung im Projekt aus),
+      // übernimmt AuthContext/App.tsx automatisch zur Einrichtungsseite.
+      // Sonst muss erst die Bestätigungsmail angeklickt werden.
+      if (!hasSession) setConfirmSent(true);
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message.toLowerCase().includes('already registered')
+          ? 'Für diese E-Mail-Adresse gibt es schon einen Account.'
+          : 'Registrierung fehlgeschlagen. Bitte Angaben prüfen.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (confirmSent) {
+    return (
+      <div>
+        <BackButton onClick={onBack} />
+        <h2 className="to-display-lg mt-6 text-to-text">Fast geschafft</h2>
+        <p className="mt-3 text-sm leading-relaxed text-to-text2">
+          Wir haben dir eine Bestätigungs-E-Mail an <strong className="text-to-text">{email}</strong> geschickt. Klicke
+          auf den Link darin, dann richtest du direkt deinen Verein ein.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <BackButton onClick={onBack} />
+      <div className="mt-6 flex flex-col gap-4">
+        <p className="to-label text-to-accent">Neuer Verein</p>
+        <h1 className="to-display-xl text-to-text">Euer Verein. Eure App.</h1>
+        <p className="text-base leading-relaxed text-to-text2">
+          Lege einen Account an — im nächsten Schritt richtest du euren Verein und eure erste Mannschaft ein.
+        </p>
+      </div>
+      <form onSubmit={submit} className="mt-8 space-y-3">
+        <input
+          type="email"
+          required
+          autoComplete="email"
+          placeholder="E-Mail"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          className="input"
+        />
+        <PasswordInput
+          required
+          autoComplete="new-password"
+          minLength={6}
+          placeholder="Passwort (mind. 6 Zeichen)"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          className="input"
+        />
+        {error && <ErrorNote message={error} />}
+        <button type="submit" disabled={busy} className="btn-primary w-full">
+          {busy ? 'Registriere…' : 'Account anlegen'}
         </button>
       </form>
     </div>

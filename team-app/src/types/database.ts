@@ -226,6 +226,7 @@ export interface Trainer {
   team_id: string | null;
   is_club_admin: boolean;
   must_change_password: boolean;
+  is_platform_admin?: boolean;
 }
 
 export interface Team {
@@ -233,6 +234,24 @@ export interface Team {
   club_id: string;
   name: string;
   created_at: string;
+}
+
+export type ClubPlanStatus = 'trial' | 'active' | 'suspended';
+
+export interface ClubSummary {
+  name: string;
+  plan_status: ClubPlanStatus;
+  trial_ends_at: string | null;
+}
+
+export interface PlatformClub {
+  id: string;
+  name: string;
+  plan_status: ClubPlanStatus;
+  trial_ends_at: string | null;
+  created_at: string;
+  team_count: number;
+  trainer_count: number;
 }
 
 export interface Viewer {

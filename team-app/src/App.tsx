@@ -8,6 +8,7 @@ import { Splash } from './components/Splash';
 import { BottomNav } from './components/BottomNav';
 import { Header } from './components/Header';
 import { Onboarding } from './pages/Onboarding';
+import { CreateClub } from './pages/CreateClub';
 import { ResetPassword } from './pages/ResetPassword';
 import { ForcePasswordChange } from './pages/ForcePasswordChange';
 import { Dashboard } from './pages/Dashboard';
@@ -35,10 +36,22 @@ function Shell({ title, hideHeader, children }: { title: string; hideHeader?: bo
   );
 }
 
+function ClubBlockedNotice() {
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center px-6 text-center">
+      <p className="to-label text-to-accent">Verein pausiert</p>
+      <h1 className="to-display-lg mt-3 text-to-text">Der Zugang ist gerade nicht aktiv.</h1>
+      <p className="mt-3 max-w-xs text-sm leading-relaxed text-to-text2">
+        Bitte wende dich an euren Vereins-Admin — der sieht den genauen Status in der Vereinsverwaltung.
+      </p>
+    </div>
+  );
+}
+
 const SPLASH_SESSION_KEY = 'tipoff:splash-shown';
 
 export default function App() {
-  const { role, isAdmin, isClubAdmin, trainer, player, viewer, passwordRecovery } = useAuth();
+  const { role, isAdmin, isClubAdmin, trainer, player, viewer, club, passwordRecovery } = useAuth();
   const { flags, loading: flagsLoading } = useFeatureFlags();
   const location = useLocation();
 
@@ -105,6 +118,25 @@ export default function App() {
 
     if (role === 'guest') {
       return <Onboarding />;
+    }
+
+    if (role === 'unprovisioned') {
+      return <CreateClub />;
+    }
+
+    // Verein pausiert (gesperrt oder Testphase abgelaufen): die normale
+    // App-Oberfläche setzt überall einen funktionierenden Verein voraus, bei
+    // einer Sperre soll hier aber nichts mehr nutzbar sein. Der Vereins-Admin
+    // landet stattdessen in der Vereinsverwaltung (dort sieht er im
+    // Abo-Reiter den echten Status und kann sich melden) — alle anderen
+    // sehen nur einen kurzen Hinweis.
+    const clubBlocked =
+      !!club &&
+      (club.plan_status === 'suspended' ||
+        (club.plan_status === 'trial' && !!club.trial_ends_at && new Date(club.trial_ends_at) < new Date()));
+
+    if (clubBlocked) {
+      return isClubAdmin ? <Navigate to="/verwaltung" replace /> : <ClubBlockedNotice />;
     }
 
     // Route decisions below depend on which optional features are enabled
