@@ -477,12 +477,27 @@ export function GameStatsTracker() {
   // Roster der falschen Mannschaft geladen und jede gespeicherte Zeile
   // (game_stat_events/game_court_state/…) fälschlich mit dem falschen Team
   // gestempelt — exakt der Bug, der die Kader-Anzeige vorher kaputt machte.
-  const gameTeamId = game?.team_id ?? null;
+  //
+  // Als Ref statt als const abgeleitet: der init()-Effekt unten ist bewusst
+  // nur an gameId gebunden und läuft (inkl. allem, was er schließt — claim(),
+  // loadPlayersAndEvents()) nur EINMAL pro Spiel, und zwar schon beim allerersten
+  // Render, wenn `game` noch null ist. Ein const gameTeamId wäre in genau
+  // dieser allerersten Closure für immer auf null eingefroren, selbst nachdem
+  // setGame(g) das Spiel geladen hat — loadPlayersAndEvents() bräche dann
+  // dauerhaft mit "kein Team" ab (leerer Kader, 0:0), ganz gleich wie oft man
+  // die Seite neu lädt. Ein Ref ist ein über Renderzyklen hinweg stabiles,
+  // veränderliches Objekt: jede noch so alte Closure sieht über .current den
+  // aktuellen Wert.
+  const gameRef = useRef<Game | null>(null);
+  useEffect(() => {
+    gameRef.current = game;
+  }, [game]);
 
   const loadPlayersAndEvents = useCallback(async () => {
-    if (!gameId || !gameTeamId) return;
+    const teamId = gameRef.current?.team_id ?? null;
+    if (!gameId || !teamId) return;
     const [playersRes, eventsRes, squadRes, courtRes, numbersRes, lineupLogRes] = await Promise.all([
-      supabase.from('players').select('*').eq('team_id', gameTeamId).eq('is_active', true).order('name'),
+      supabase.from('players').select('*').eq('team_id', teamId).eq('is_active', true).order('name'),
       supabase.from('game_stat_events').select('*').eq('game_id', gameId).order('created_at'),
       supabase.from('game_squad').select('player_id').eq('game_id', gameId).eq('is_selected', true),
       supabase.from('game_court_state').select('*').eq('game_id', gameId).maybeSingle(),
@@ -499,12 +514,13 @@ export function GameStatsTracker() {
         ((numbersRes.data as Pick<GamePlayerNumber, 'player_id' | 'number'>[]) ?? []).map((r) => [r.player_id, r.number])
       )
     );
-  }, [gameId, gameTeamId]);
+  }, [gameId]);
 
   const persistOnCourt = useCallback(
     (next: string[]) => {
       setOnCourtIds(next);
       if (!gameId) return;
+      const teamId = gameRef.current?.team_id ?? null;
       // team_id explizit setzen statt "default current_team_id()": die
       // löst über das eigene Trainer-Heimteam auf, nicht über das Team
       // dieses Spiels — ein Mehr-Team-Trainer, der gerade Statistiken für
@@ -513,7 +529,7 @@ export function GameStatsTracker() {
       supabase
         .from('game_court_state')
         .upsert(
-          { game_id: gameId, on_court_player_ids: next, updated_at: new Date().toISOString(), team_id: gameTeamId },
+          { game_id: gameId, on_court_player_ids: next, updated_at: new Date().toISOString(), team_id: teamId },
           { onConflict: 'game_id' }
         )
         .then(({ error: upsertError }) => {
@@ -521,7 +537,7 @@ export function GameStatsTracker() {
         });
       supabase
         .from('game_lineup_log')
-        .insert({ game_id: gameId, on_court_player_ids: next, team_id: gameTeamId })
+        .insert({ game_id: gameId, on_court_player_ids: next, team_id: teamId })
         .select()
         .single()
         .then(({ data, error: logError }) => {
@@ -532,7 +548,7 @@ export function GameStatsTracker() {
           }
         });
     },
-    [gameId, gameTeamId]
+    [gameId]
   );
 
   function toggleStarter(id: string) {
@@ -631,6 +647,10 @@ export function GameStatsTracker() {
       }
       const g = gameRow as Game;
       setGame(g);
+      // Synchron setzen statt auf den useEffect(() => gameRef.current = game)
+      // zu warten — der liefe erst nach dem nächsten Render, aber claim()
+      // gleich darunter braucht gameRef.current.team_id schon jetzt.
+      gameRef.current = g;
 
       if (g.stats_finalized_at) {
         await loadPlayersAndEvents();
@@ -671,7 +691,7 @@ export function GameStatsTracker() {
     try {
       const { data, error: insertError } = await supabase
         .from('game_stat_events')
-        .insert({ game_id: gameId, team, player_id: playerId, quarter, stat_type: statType, created_by_name: myName, team_id: gameTeamId })
+        .insert({ game_id: gameId, team, player_id: playerId, quarter, stat_type: statType, created_by_name: myName, team_id: gameRef.current?.team_id ?? null })
         .select()
         .single();
       if (insertError) throw insertError;
@@ -898,7 +918,7 @@ export function GameStatsTracker() {
       if (delError) throw delError;
       const toInsert = Object.entries(numberDrafts)
         .filter(([, v]) => v.trim() !== '')
-        .map(([playerId, v]) => ({ game_id: gameId, player_id: playerId, number: Number(v), team_id: gameTeamId }));
+        .map(([playerId, v]) => ({ game_id: gameId, player_id: playerId, number: Number(v), team_id: gameRef.current?.team_id ?? null }));
       if (toInsert.length > 0) {
         const { error: insertError } = await supabase.from('game_player_numbers').insert(toInsert);
         if (insertError) throw insertError;
