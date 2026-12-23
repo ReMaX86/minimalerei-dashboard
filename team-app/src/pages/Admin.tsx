@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Navigate, Link, useSearchParams } from 'react-router-dom';
 import { useScrollResetOnChange } from '../hooks/useScrollResetOnChange';
 import { PlayersAdmin } from './admin/PlayersAdmin';
 import { GamesAdmin } from './admin/GamesAdmin';
@@ -9,7 +9,6 @@ import { TrikotsAdmin } from './admin/TrikotsAdmin';
 import { ViewersAdmin } from './admin/ViewersAdmin';
 import { AnnouncementsAdmin } from './admin/AnnouncementsAdmin';
 import { FeatureFlagsAdmin } from './admin/FeatureFlagsAdmin';
-import { ClubAdmin } from './admin/ClubAdmin';
 import { useFeatureFlags } from '../context/FeatureFlagsContext';
 import { useAuth } from '../context/AuthContext';
 
@@ -30,7 +29,7 @@ const FEATURE_TABS = [
   { id: 'announcements', label: 'Meldungen' }
 ] as const;
 
-type TabId = (typeof CORE_TABS)[number]['id'] | (typeof FEATURE_TABS)[number]['id'] | 'features' | 'verein';
+type TabId = (typeof CORE_TABS)[number]['id'] | (typeof FEATURE_TABS)[number]['id'] | 'features';
 
 // "trikots" hat historisch eine andere Tab-Id als sein feature_flags-Key
 // ("kits", siehe Migration 0072) — daher diese kleine Zuordnung statt
@@ -56,10 +55,9 @@ export function Admin() {
   const tabs = [
     ...(hasOwnTeam ? CORE_TABS : []),
     ...(hasOwnTeam ? FEATURE_TABS.filter((t) => flags[FEATURE_TAB_FLAG[t.id]]) : []),
-    ...(hasOwnTeam ? [{ id: 'features', label: 'Funktionen' } as const] : []),
-    ...(isClubAdmin ? [{ id: 'verein', label: 'Verein' } as const] : [])
+    ...(hasOwnTeam ? [{ id: 'features', label: 'Funktionen' } as const] : [])
   ];
-  const defaultTab: TabId = hasOwnTeam ? 'players' : isClubAdmin ? 'verein' : 'players';
+  const defaultTab: TabId = 'players';
   const [searchParams] = useSearchParams();
   // Erlaubt Deep-Links auf einen bestimmten Reiter (z. B. "/admin?tab=games"
   // vom "Ergebnis nachtragen"-Hinweis in SpielplanTabelle.tsx) — ein
@@ -75,8 +73,28 @@ export function Admin() {
     if (!tabs.some((t) => t.id === tab)) setTab(defaultTab);
   }, [tabs, tab, defaultTab]);
 
+  // Ein reiner Vereins-Admin ohne eigene Mannschaft hat hier gar nichts mehr
+  // zu tun — Mannschaften/Trainer und (bald) Abo/Zahlung sind jetzt die
+  // eigenständige Vereinsverwaltung (Verwaltung.tsx), nicht mehr ein Reiter
+  // hier.
+  if (isClubAdmin && !hasOwnTeam) {
+    return <Navigate to="/verwaltung" replace />;
+  }
+
   return (
     <div className="space-y-4">
+      {isClubAdmin && (
+        <Link
+          to="/verwaltung"
+          className="flex items-center justify-between gap-3 rounded-to-xl border border-to-accent/40 bg-to-accentSoft px-4 py-3"
+        >
+          <span className="text-[13px] leading-snug text-to-text">
+            Mannschaften, Trainer-Logins und (bald) Abo/Zahlung verwaltest du in der eigenen Vereinsverwaltung.
+          </span>
+          <span className="to-data shrink-0 text-[12px] font-semibold text-to-accent">Öffnen →</span>
+        </Link>
+      )}
+
       {/* Die aktive Mannschaft wird ausschließlich über die Team-Pille im
           Start-Header gewechselt (AuthContext.activeTeamId gilt app-weit,
           siehe StartHeader.tsx) — hier kein eigener Umschalter mehr, um
@@ -114,7 +132,6 @@ export function Admin() {
       {tab === 'viewers' && <ViewersAdmin />}
       {tab === 'announcements' && <AnnouncementsAdmin />}
       {tab === 'features' && <FeatureFlagsAdmin />}
-      {tab === 'verein' && isClubAdmin && <ClubAdmin />}
     </div>
   );
 }

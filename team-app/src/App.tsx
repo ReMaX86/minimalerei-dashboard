@@ -15,6 +15,7 @@ import { Trikots } from './pages/Trikots';
 import { Kampfgericht } from './pages/Kampfgericht';
 import { Spiele } from './pages/Spiele';
 import { Admin } from './pages/Admin';
+import { Verwaltung } from './pages/Verwaltung';
 import { PlayerProfiles } from './pages/PlayerProfiles';
 import { GameStatsTracker } from './pages/GameStatsTracker';
 
@@ -37,7 +38,7 @@ function Shell({ title, hideHeader, children }: { title: string; hideHeader?: bo
 const SPLASH_SESSION_KEY = 'tipoff:splash-shown';
 
 export default function App() {
-  const { role, isAdmin, trainer, viewer, passwordRecovery } = useAuth();
+  const { role, isAdmin, isClubAdmin, trainer, player, viewer, passwordRecovery } = useAuth();
   const { flags, loading: flagsLoading } = useFeatureFlags();
   const location = useLocation();
 
@@ -119,16 +120,27 @@ export default function App() {
       );
     }
 
+    // Ein reiner Vereins-Admin ohne eigene Mannschaft (team_id null) hat in
+    // der normalen App nichts zu sehen — Dashboard & Co. setzen überall eine
+    // activeTeamId voraus. Der landet daher direkt und ausschließlich in der
+    // eigenständigen Vereinsverwaltung (siehe Verwaltung.tsx).
+    const clubAdminWithoutTeam = isClubAdmin && !(trainer?.team_id ?? player?.team_id);
+
     return (
       <Routes>
         <Route
           path="/"
           element={
-            <Shell title="Start" hideHeader>
-              <Dashboard />
-            </Shell>
+            clubAdminWithoutTeam ? (
+              <Navigate to="/verwaltung" replace />
+            ) : (
+              <Shell title="Start" hideHeader>
+                <Dashboard />
+              </Shell>
+            )
           }
         />
+        <Route path="/verwaltung" element={isClubAdmin ? <Verwaltung /> : <Navigate to="/" replace />} />
         <Route
           path="/trikots"
           element={
