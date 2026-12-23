@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ClubAdmin } from './admin/ClubAdmin';
+import nextGameShot from '../assets/verwaltung/next-game.png';
+import lastResultShot from '../assets/verwaltung/last-result.png';
+import officiatingShot from '../assets/verwaltung/officiating.png';
 
 // Eigenständige Oberfläche für Vereins-Admins (trainers.is_club_admin),
 // bewusst losgelöst von der normalen App (Shell/Header/BottomNav aus
@@ -20,20 +23,120 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'abo', label: 'Abo & Zahlung' }
 ];
 
+function FeatureShowcase({
+  eyebrow,
+  title,
+  description,
+  image,
+  imageAlt,
+  reverse
+}: {
+  eyebrow: string;
+  title: string;
+  description: string;
+  image: string;
+  imageAlt: string;
+  reverse?: boolean;
+}) {
+  return (
+    <div
+      className={`flex flex-col gap-5 overflow-hidden rounded-to-2xl border border-to-border bg-to-surface p-5 sm:flex-row sm:items-center ${
+        reverse ? 'sm:flex-row-reverse' : ''
+      }`}
+    >
+      <div className="mx-auto w-full max-w-[240px] shrink-0 overflow-hidden rounded-to-xl border border-to-line shadow-[0_12px_30px_-14px_rgba(0,0,0,0.5)] sm:mx-0">
+        <img src={image} alt={imageAlt} className="block w-full" />
+      </div>
+      <div className="flex flex-col gap-2">
+        <span className="to-label text-to-accent">{eyebrow}</span>
+        <h3 className="to-display-sm text-to-text">{title}</h3>
+        <p className="text-[13px] leading-relaxed text-to-text2">{description}</p>
+      </div>
+    </div>
+  );
+}
+
+function MiniFeature({ title, description }: { title: string; description: string }) {
+  return (
+    <div className="flex flex-col gap-1.5 rounded-to-xl border border-to-border bg-to-surface p-4">
+      <span className="text-[14px] font-semibold -tracking-[0.01em] text-to-text">{title}</span>
+      <p className="text-[12px] leading-relaxed text-to-text2">{description}</p>
+    </div>
+  );
+}
+
+function RoleChip({ title, description }: { title: string; description: string }) {
+  return (
+    <div className="flex flex-1 flex-col gap-1 rounded-to-lg bg-to-surface2 px-3.5 py-3">
+      <span className="to-data text-[10px] tracking-[0.1em] text-to-accent">{title}</span>
+      <span className="text-[12px] leading-snug text-to-text2">{description}</span>
+    </div>
+  );
+}
+
 function VerwaltungStart() {
   return (
-    <div className="flex flex-col gap-3.5">
-      <div className="rounded-to-xl border border-to-border bg-to-surface p-4">
-        <span className="to-data text-[10px] tracking-[0.12em] text-to-textDisabled">WAS IST TIPOFF?</span>
-        <p className="mt-2 text-[13px] leading-relaxed text-to-text2">
-          Tipoff ist die App für den täglichen Trainings- und Spielbetrieb eurer Mannschaften: Trainingszusagen,
-          Spielplan &amp; Tabelle, Kader, Trikotverwaltung und Kampfgericht-Einteilung — alles an einem Ort, für
-          Spieler:innen, Trainer:innen und Eltern/Betrachter.
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-3 rounded-to-2xl border border-to-border bg-to-surface p-5">
+        <span className="to-label text-to-accent">WAS IST TIPOFF?</span>
+        <h2 className="to-display-xl text-to-text">
+          Der ganze
+          <br />
+          Spielbetrieb.
+          <br />
+          Eine App.
+        </h2>
+        <p className="text-[13px] leading-relaxed text-to-text2">
+          Trainingszusagen, Spielplan &amp; Tabelle, Kader, Trikots und Kampfgericht — alles live, alles an einem
+          Ort. Was du hier für den Verein einrichtest, sehen Spieler:innen, Trainer:innen und Eltern sofort in
+          ihrer eigenen App.
         </p>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <RoleChip title="SPIELER:INNEN" description="Zu- & Absagen, Kader, eigenes Profil" />
+          <RoleChip title="TRAINER:INNEN" description="Kader aufstellen, Spiele tracken, Kampfgericht einteilen" />
+          <RoleChip title="ELTERN" description="Spielplan, Fahrten, alles auf einen Blick" />
+        </div>
       </div>
+
+      <div className="flex flex-col gap-4">
+        <FeatureShowcase
+          eyebrow="SPIELPLAN & ZUSAGEN"
+          title="Nie wieder Nachfragen, wer kommt."
+          description="Jedes Spiel mit Treffpunkt, Trikotfarbe und Route — der Kader sagt direkt in der App zu oder ab, inklusive Begründung. Wer dabei ist, sieht es sofort."
+          image={nextGameShot}
+          imageAlt="Kartenansicht eines bevorstehenden Spiels mit Zusage-Status"
+        />
+        <FeatureShowcase
+          eyebrow="ERGEBNISSE & FORM"
+          title="Die Formkurve immer im Blick."
+          description="Endstand, Serie und die letzten fünf Ergebnisse auf einen Blick — für jede Mannschaft automatisch aus den eingetragenen Spielen berechnet."
+          image={lastResultShot}
+          imageAlt="Kartenansicht des letzten Spielergebnisses mit Formkurve"
+          reverse
+        />
+        <FeatureShowcase
+          eyebrow="KAMPFGERICHT"
+          title="Einteilung, die niemand vergisst."
+          description="24-Sekunden-Uhr, Anschreiben, Zeit & Punkte — automatisch eingeteilt, mit Countdown, Ort und Kalender-Export. Jede:r sieht nur die eigenen Einsätze."
+          image={officiatingShot}
+          imageAlt="Kartenansicht eines Kampfgericht-Einsatzes mit Rollenverteilung"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <MiniFeature
+          title="Training mit Gästen"
+          description="Spieler:innen sagen pro Einheit zu oder ab — optional mit +1-Gästen, die in der Liste direkt mit Namen auftauchen."
+        />
+        <MiniFeature
+          title="Kader, Profile & Trikots"
+          description="Spielerprofile, Rückennummern und wer welches Trikot gerade hat — immer aktuell, ohne Zettelwirtschaft."
+        />
+      </div>
+
       <div className="rounded-to-xl border border-to-border bg-to-surface p-4">
-        <span className="to-data text-[10px] tracking-[0.12em] text-to-textDisabled">DEINE AUFGABEN HIER</span>
-        <ul className="mt-2 flex flex-col gap-1.5 text-[13px] leading-relaxed text-to-text2">
+        <span className="to-label text-to-textDisabled">DEINE AUFGABEN HIER</span>
+        <ul className="mt-2.5 flex flex-col gap-1.5 text-[13px] leading-relaxed text-to-text2">
           <li>· Neue Mannschaften anlegen</li>
           <li>· Trainer-Logins pro Mannschaft hinterlegen, mit weiteren Mannschaften verknüpfen oder entfernen</li>
           <li>· (bald) Abo &amp; Zahlungsdaten für den Verein verwalten</li>
