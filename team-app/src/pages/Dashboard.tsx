@@ -805,6 +805,13 @@ export function Dashboard() {
     <div className="space-y-4">
       <StartHeader nextGameDate={data.nextGame?.game_date ?? null} pushStatus={pushStatus} onPushChange={refreshPushStatus} />
 
+      {/* Benachrichtigungen aktivieren — auf Nutzerwunsch ganz oben, direkt
+          unter dem Kopf, damit jede/jeder es sieht statt es erst weiter
+          unten zu entdecken. */}
+      {flags.push_notifications && (pushStatus === 'unsubscribed' || pushStatus === 'denied') && (
+        <PushNotificationCard status={pushStatus} onChange={refreshPushStatus} />
+      )}
+
       {/* Meldungen/Erinnerungen — auf Nutzerwunsch ganz nach oben, direkt
           unter den Kopf: das sind die Dinge, die von der Spielerin/dem
           Spieler noch eine Aktion brauchen, alles andere darunter ist nur
@@ -962,10 +969,6 @@ export function Dashboard() {
       {/* Abwesenheit — direkt unter dem Kampfgericht-Element, siehe
           docs/design/tipoff-design/elements/06-abwesenheit/PROMPT.md. */}
       {flags.absences && role === 'player' && <AbsenceCard onChange={() => setAbsenceVersion((v) => v + 1)} />}
-
-      {flags.push_notifications && (pushStatus === 'unsubscribed' || pushStatus === 'denied') && (
-        <PushNotificationCard status={pushStatus} onChange={refreshPushStatus} />
-      )}
 
       <TeamBoard
         showLocked={showTeamLocked}
