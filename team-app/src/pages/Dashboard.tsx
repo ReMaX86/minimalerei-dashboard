@@ -1049,10 +1049,6 @@ export function Dashboard() {
         />
       )}
 
-      {flags.team_cash && data.teamCash && (
-        <TeamCashCard balance={data.teamCash.balance} deltaThisMonth={data.teamCash.deltaThisMonth} sparkline={data.teamCash.sparkline} />
-      )}
-
       <TrainingCard refreshKey={absenceVersion} onChange={() => setTrainingVersion((v) => v + 1)} />
 
       {/* Kampfgericht — Karte "Dein Kampfgericht-Einsatz", siehe
@@ -1074,6 +1070,10 @@ export function Dashboard() {
         trikotSets={data.trikotSets}
         players={data.players}
       />
+
+      {flags.team_cash && data.teamCash && (
+        <TeamCashCard balance={data.teamCash.balance} deltaThisMonth={data.teamCash.deltaThisMonth} sparkline={data.teamCash.sparkline} />
+      )}
     </div>
   );
 }
