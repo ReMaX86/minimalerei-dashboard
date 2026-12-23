@@ -98,10 +98,13 @@ export function TeamBoard({
   trikotSets: TrikotSet[];
   players: Record<string, Player>;
 }) {
-  const { activeTeamId } = useAuth();
+  const { activeTeamId, myTeams, clubName } = useAuth();
   const [state, setState] = useState<State | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [soonOpen, setSoonOpen] = useState(false);
+
+  const activeTeamName = myTeams.find((t) => t.team_id === activeTeamId)?.team_name;
+  const headerLabel = [clubName, activeTeamName].filter(Boolean).join(' ').toUpperCase();
 
   const load = useCallback(async () => {
     if (!activeTeamId) return;
@@ -113,13 +116,19 @@ export function TeamBoard({
     // das schlicht den chronologisch nächsten Vereins-Termin nimmt, auch
     // wenn der komplett einem anderen Team gehört (officiating_games ist
     // Verein-weit). Deshalb ein eigener, enger gefasster Fetch statt
-    // Wiederverwendung jenes Felds.
-    const dutyPromise = showDuty
+    // Wiederverwendung jenes Felds — und ein eigener Abgleich, welche
+    // Rollen überhaupt mit einem Spieler UNSERES aktiven Teams besetzt sind
+    // (officiating_tasks.assigned_player_id hat selbst keinen team_id-Bezug,
+    // da die Kampfgericht-Termine Verein-weit sind).
+    const teamPlayersPromise = showDuty
+      ? supabase.from('players').select('id').eq('team_id', activeTeamId)
+      : Promise.resolve({ data: [] as { id: string }[], error: null });
+    const dutyGamesPromise = showDuty
       ? supabase.from('officiating_games').select('*').gte('game_date', today).order('game_date')
       : Promise.resolve({ data: [] as OfficiatingGame[], error: null });
 
-    const [trainingsRes, gamesRes] = await Promise.all([trainingsPromise, dutyPromise]);
-    if (trainingsRes.error || gamesRes.error) {
+    const [trainingsRes, teamPlayersRes, gamesRes] = await Promise.all([trainingsPromise, teamPlayersPromise, dutyGamesPromise]);
+    if (trainingsRes.error || teamPlayersRes.error || gamesRes.error) {
       setError('Fehler beim Laden der Teaminformationen.');
       return;
     }
@@ -127,6 +136,7 @@ export function TeamBoard({
     let duty: DutyGame | null = null;
     const games = (gamesRes.data as OfficiatingGame[]) ?? [];
     if (games.length > 0) {
+      const teamPlayerIds = new Set(((teamPlayersRes.data as { id: string }[]) ?? []).map((p) => p.id));
       const { data: taskRows, error: taskErr } = await supabase
         .from('officiating_tasks')
         .select('*')
@@ -139,7 +149,13 @@ export function TeamBoard({
       ((taskRows as OfficiatingTask[]) ?? []).forEach((t) => {
         (tasksByGame[t.officiating_game_id] ??= []).push(t);
       });
-      const soonest = games.find((g) => (tasksByGame[g.id]?.length ?? 0) > 0);
+      // Offene Rollen (assigned_player_id null) zählen hier bewusst nicht als
+      // "unser Team" — ein offener Slot könnte von jedem Team im Verein
+      // übernommen werden, erst eine tatsächliche Zuweisung macht den Termin
+      // zu einem Einsatz unseres Teams.
+      const soonest = games.find((g) =>
+        (tasksByGame[g.id] ?? []).some((t) => t.assigned_player_id && teamPlayerIds.has(t.assigned_player_id))
+      );
       if (soonest) {
         duty = {
           game: soonest,
@@ -169,7 +185,7 @@ export function TeamBoard({
       <div className="flex items-center gap-3 pt-1.5">
         <span className="to-display-sm text-to-text">Team Infos</span>
         <span className="h-px flex-1 bg-to-divider" />
-        <span className="to-data text-[10px] tracking-[0.12em] text-to-textDisabled">TB WÜLFRATH HERREN</span>
+        <span className="to-data text-[10px] tracking-[0.12em] text-to-textDisabled">{headerLabel}</span>
       </div>
 
       <section className="card overflow-hidden !p-0">
