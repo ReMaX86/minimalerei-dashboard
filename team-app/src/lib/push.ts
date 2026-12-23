@@ -31,7 +31,28 @@ export async function getPushStatus(): Promise<PushStatus> {
   if (Notification.permission === 'denied') return 'denied';
   const registration = await navigator.serviceWorker.ready;
   const subscription = await registration.pushManager.getSubscription();
-  return subscription ? 'subscribed' : 'unsubscribed';
+  if (!subscription) return 'unsubscribed';
+
+  // Die Browser-Subscription hängt am Gerät, nicht am eingeloggten Account —
+  // meldet sich auf demselben Handy nacheinander ein anderer Account an
+  // (z. B. Trainer testet mehrere Rollen, Eltern/Kind teilen sich ein Handy),
+  // bliebe die Oberfläche sonst fälschlich auf "aktiviert" stehen, obwohl die
+  // gespeicherte Zeile noch auf den vorherigen Account zeigt und der neue
+  // Account nie serverseitig erreichbar wird (siehe eigene_push_subscriptions
+  // RLS-Policy "own": sichtbar ist ohnehin nur die eigene Zeile).
+  const {
+    data: { user }
+  } = await supabase.auth.getUser();
+  if (!user) return 'unsubscribed';
+
+  const { data: row } = await supabase
+    .from('push_subscriptions')
+    .select('id')
+    .eq('endpoint', subscription.endpoint)
+    .eq('user_id', user.id)
+    .maybeSingle();
+
+  return row ? 'subscribed' : 'unsubscribed';
 }
 
 export async function subscribeToPush(): Promise<void> {

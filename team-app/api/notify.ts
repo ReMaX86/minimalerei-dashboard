@@ -454,11 +454,16 @@ async function runTrainingRemindersForTeam(supabase: SupabaseClient, teamId: str
       return { sent: 0, attempted: 0, removed: 0, skipped: 'no_candidates', teamId };
     }
 
+    // team_id hat "default current_team_id()", das über auth.uid() aufgelöst
+    // wird — bei dieser Service-Role-Verbindung (kein eingeloggter Nutzer)
+    // ergibt das NULL und verletzt den NOT-NULL-Constraint. Deshalb hier
+    // explizit setzen.
     const claimRows = candidates.map(({ player, type }) => ({
       training_id: occurrence.training.id,
       session_date: occurrence.date,
       player_id: player.id,
-      reminder_type: type
+      reminder_type: type,
+      team_id: teamId
     }));
     const claimRes = await supabase
       .from('training_reminder_log')
@@ -676,7 +681,11 @@ async function runOfficiatingRemindersForClub(supabase: SupabaseClient, clubId: 
       return { sent: 0, attempted: 0, removed: 0, skipped: 'already_claimed', clubId };
     }
 
-    const claimRows = stillCandidates.map((c) => ({ officiating_task_id: c.task.id, reminder_type: c.type }));
+    // club_id hat "default current_club_id()", das über auth.uid() aufgelöst
+    // wird — bei dieser Service-Role-Verbindung (kein eingeloggter Nutzer)
+    // ergibt das NULL und verletzt den NOT-NULL-Constraint. Deshalb hier
+    // explizit setzen.
+    const claimRows = stillCandidates.map((c) => ({ officiating_task_id: c.task.id, reminder_type: c.type, club_id: clubId }));
     const claimRes = await supabase
       .from('officiating_reminder_log')
       .upsert(claimRows, { onConflict: 'officiating_task_id,reminder_type', ignoreDuplicates: true })
@@ -849,7 +858,11 @@ async function runSquadRemindersForTeam(supabase: SupabaseClient, teamId: string
       return { sent: 0, attempted: 0, removed: 0, skipped: 'already_claimed', teamId };
     }
 
-    const claimRows = stillCandidates.map((c) => ({ game_id: c.game.id, player_id: c.player.id, reminder_type: c.type }));
+    // team_id hat zwar "default current_team_id()", die Funktion löst
+    // current_team_id() aber über auth.uid() auf — bei dieser
+    // Service-Role-Verbindung (kein eingeloggter Nutzer) ergibt das NULL und
+    // verletzt den NOT-NULL-Constraint. Deshalb team_id hier explizit setzen.
+    const claimRows = stillCandidates.map((c) => ({ game_id: c.game.id, player_id: c.player.id, reminder_type: c.type, team_id: teamId }));
     const claimRes = await supabase
       .from('squad_reminder_log')
       .upsert(claimRows, { onConflict: 'game_id,player_id,reminder_type', ignoreDuplicates: true })
