@@ -93,7 +93,7 @@ interface DashboardData {
   // vor allem vor der offiziellen Anpfiffzeit, wo sonst gar kein anderes
   // Signal mehr übrig bliebe, das "live" auf true hält.
   hasTrackingSession: boolean;
-  lastScoreEvent: { team: 'us' | 'opponent'; playerId: string | null; points: number } | null;
+  lastScoreEvent: { team: 'us' | 'opponent'; playerId: string | null; playerName: string | null; points: number } | null;
   liveScore: { us: number; opponent: number } | null;
   liveQuarter: number | null;
 }
@@ -479,6 +479,7 @@ export function Dashboard() {
           lastScoreEvent = {
             team: lastScoreRow.team as 'us' | 'opponent',
             playerId: lastScoreRow.player_id,
+            playerName: lastScoreRow.player_id ? (playersById[lastScoreRow.player_id]?.name ?? null) : null,
             points: STAT_POINT_VALUES[lastScoreRow.stat_type as StatType] ?? 0
           };
           liveQuarter = lastScoreRow.quarter;
@@ -669,7 +670,7 @@ export function Dashboard() {
       supabase.from('game_stat_sessions').select('holder_name, last_heartbeat').eq('game_id', gameId).maybeSingle(),
       supabase
         .from('game_stat_events')
-        .select('team, player_id, stat_type, quarter')
+        .select('team, player_id, stat_type, quarter, players(name)')
         .eq('game_id', gameId)
         .in('stat_type', ['fg2_made', 'fg3_made', 'ft_made'])
         .order('created_at', { ascending: false })
@@ -685,6 +686,7 @@ export function Dashboard() {
       ? {
           team: lastScoreRes.data.team as 'us' | 'opponent',
           playerId: lastScoreRes.data.player_id,
+          playerName: (lastScoreRes.data.players as unknown as { name: string } | null)?.name ?? null,
           points: STAT_POINT_VALUES[lastScoreRes.data.stat_type as StatType] ?? 0
         }
       : null;
@@ -944,6 +946,7 @@ export function Dashboard() {
           hasTrackingSession={data.hasTrackingSession}
           liveScore={data.liveScore}
           liveQuarter={data.liveQuarter}
+          lastScoreEvent={data.lastScoreEvent}
           correctedBadge={correctedBadge}
           refreshingLive={refreshingLive}
           onRefreshLive={refreshLiveScore}

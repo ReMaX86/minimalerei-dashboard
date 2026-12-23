@@ -117,6 +117,7 @@ export function NextGameCard({
   hasTrackingSession,
   liveScore,
   liveQuarter,
+  lastScoreEvent,
   correctedBadge,
   refreshingLive,
   onRefreshLive,
@@ -137,6 +138,7 @@ export function NextGameCard({
   hasTrackingSession: boolean;
   liveScore: { us: number; opponent: number } | null;
   liveQuarter: number | null;
+  lastScoreEvent: { team: 'us' | 'opponent'; playerId: string | null; playerName: string | null; points: number } | null;
   // Element 26 §5: kurzer Hinweis, wenn sich der Live-Stand gerade durch
   // eine nachträgliche Korrektur geändert hat (nicht durch einen ganz
   // normal neu getrackten Korb) — siehe Dashboard.tsx refreshLiveScore().
@@ -443,6 +445,18 @@ export function NextGameCard({
                   </span>
                 </span>
               </div>
+              {lastScoreEvent && (
+                <p className="text-center text-[12px] text-to-text3">
+                  Zuletzt:{' '}
+                  <span className="font-semibold text-to-text">
+                    {lastScoreEvent.team === 'us' ? (lastScoreEvent.playerName ?? 'TBW') : teamAbbrev(game.opponent)}
+                  </span>{' '}
+                  +{lastScoreEvent.points}
+                </p>
+              )}
+              <Link to={`/live/${game.id}`} className="self-center text-[12px] font-semibold text-to-accent">
+                Box-Score ansehen
+              </Link>
               {activeStatsHolder ? (
                 // Öffnet den Tracker auch für alle anderen — dort kann man
                 // mit "Trotzdem übernehmen" die laufende Session beenden und
