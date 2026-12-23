@@ -10,6 +10,7 @@ import type { Team } from '../../types/database';
 interface ClubTrainerRow {
   id: string;
   name: string;
+  email: string;
   team_id: string | null;
 }
 
@@ -72,13 +73,82 @@ function CreateTeamForm({ onCreated }: { onCreated: () => void }) {
   );
 }
 
-function AddTrainerForm({ team, onChanged, onClose }: { team: Team; onChanged: () => void; onClose: () => void }) {
+function AddTrainerForm({
+  team,
+  allTeams,
+  clubTrainers,
+  memberships,
+  onChanged,
+  onClose
+}: {
+  team: Team;
+  allTeams: Team[];
+  clubTrainers: ClubTrainerRow[];
+  memberships: MembershipRow[];
+  onChanged: () => void;
+  onClose: () => void;
+}) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [attachingId, setAttachingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [showNewForm, setShowNewForm] = useState(false);
+
+  const teamNameById = useMemo(() => new Map(allTeams.map((t) => [t.id, t.name])), [allTeams]);
+
+  // Wer ist für DIESE Mannschaft schon hinterlegt (eigener Login oder per
+  // Mitgliedschaft) — die werden aus der Auswahlliste unten ausgeblendet,
+  // für die bleibt nur noch "Neuen Trainer anlegen" übrig.
+  const alreadyHereIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const t of clubTrainers) if (t.team_id === team.id) ids.add(t.id);
+    for (const m of memberships) if (m.team_id === team.id) ids.add(m.trainer_id);
+    return ids;
+  }, [clubTrainers, memberships, team.id]);
+
+  // Für jeden Bestandstrainer: bei welchen anderen Mannschaften ist er schon
+  // hinterlegt — als Hinweis in der Auswahlliste ("schon bei U14-1").
+  const otherTeamNamesByTrainer = useMemo(() => {
+    const map = new Map<string, string[]>();
+    const add = (trainerId: string, teamId: string) => {
+      const teamName = teamNameById.get(teamId);
+      if (!teamName) return;
+      const existing = map.get(trainerId) ?? [];
+      if (!existing.includes(teamName)) map.set(trainerId, [...existing, teamName]);
+    };
+    for (const t of clubTrainers) if (t.team_id) add(t.id, t.team_id);
+    for (const m of memberships) add(m.trainer_id, m.team_id);
+    return map;
+  }, [clubTrainers, memberships, teamNameById]);
+
+  const existingOptions = useMemo(
+    () =>
+      clubTrainers
+        .filter((t) => !alreadyHereIds.has(t.id))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [clubTrainers, alreadyHereIds]
+  );
+
+  async function attachExisting(t: ClubTrainerRow) {
+    setAttachingId(t.id);
+    setError(null);
+    try {
+      const { error: attachError } = await supabase.rpc('club_admin_attach_trainer_to_team', {
+        p_email: t.email,
+        p_team_id: team.id
+      });
+      if (attachError) throw attachError;
+      setSuccess(`${t.name} ist jetzt auch mit ${team.name} verknüpft.`);
+      onChanged();
+    } catch {
+      setError(`${t.name} konnte nicht verknüpft werden.`);
+    } finally {
+      setAttachingId(null);
+    }
+  }
 
   async function submit() {
     if (!email.trim()) return;
@@ -143,11 +213,49 @@ function AddTrainerForm({ team, onChanged, onClose }: { team: Team; onChanged: (
       className="flex flex-col gap-2 border-t border-to-surface2 px-3.5 py-3"
     >
       <span className="to-data text-[9px] tracking-[0.12em] text-to-text3">TRAINER FÜR {team.name.toUpperCase()}</span>
-      {!success && (
+
+      {!success && existingOptions.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[11px] leading-relaxed text-to-textDisabled">
+            Schon im Verein hinterlegt — antippen verknüpft direkt, ohne neuen Login oder Passwort.
+          </span>
+          <div className="flex flex-col overflow-hidden rounded-to-md border border-to-line">
+            {existingOptions.map((t) => {
+              const otherTeams = otherTeamNamesByTrainer.get(t.id) ?? [];
+              return (
+                <div key={t.id} className="flex min-h-11 items-center gap-2.5 border-t border-to-surface2 bg-to-bg px-3 py-1.5 first:border-t-0">
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-[13px] font-medium text-to-text">{t.name}</span>
+                    {otherTeams.length > 0 && (
+                      <span className="truncate text-[11px] text-to-textDisabled">schon bei {otherTeams.join(', ')}</span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={attachingId !== null}
+                    onClick={() => attachExisting(t)}
+                    className="btn-secondary h-8 shrink-0 px-3 text-[12px]"
+                  >
+                    {attachingId === t.id ? 'Verknüpfe…' : 'Hinzufügen'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {!success && existingOptions.length > 0 && !showNewForm && (
+        <button type="button" onClick={() => setShowNewForm(true)} className="self-start text-[12px] font-semibold text-to-accent">
+          Oder neuen Trainer-Login anlegen
+        </button>
+      )}
+
+      {!success && (showNewForm || existingOptions.length === 0) && (
         <>
           <span className="text-[11px] leading-relaxed text-to-textDisabled">
-            Ist die E-Mail schon ein Trainer-Login im Verein, wird nur diese Mannschaft dazu verknüpft — kein neues Passwort
-            nötig. Sonst Name und Passwort für einen neuen Login ausfüllen.
+            Name, E-Mail und ein erstes Passwort für einen neuen Login (mind. 8 Zeichen) — die Person muss es beim ersten
+            Anmelden ändern.
           </span>
           <input
             className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
@@ -158,29 +266,29 @@ function AddTrainerForm({ team, onChanged, onClose }: { team: Team; onChanged: (
           />
           <input
             className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
-            placeholder="Name (nur für neuen Login)"
+            placeholder="Name"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
           <PasswordInput
             className="h-10 rounded-to-md border border-to-line bg-to-bg px-3 text-sm text-to-text placeholder:text-to-textDisabled"
-            placeholder="Passwort (nur für neuen Login, mind. 8 Zeichen)"
+            placeholder="Erstes Passwort (mind. 8 Zeichen)"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
+          <button type="submit" disabled={busy || !email.trim()} className="btn-primary h-10 shrink-0 text-sm">
+            Trainer hinzufügen
+          </button>
         </>
       )}
-      {success ? (
+
+      {success && (
         <div className="flex flex-col gap-2 rounded-to-lg border border-to-accent/40 bg-to-accent/10 p-3">
           <span className="text-[13px] font-medium text-to-accent">{success}</span>
           <button type="button" onClick={onClose} className="btn-secondary h-9 shrink-0 text-[13px]">
             Fertig
           </button>
         </div>
-      ) : (
-        <button type="submit" disabled={busy || !email.trim()} className="btn-primary h-10 shrink-0 text-sm">
-          Trainer hinzufügen
-        </button>
       )}
       {error && <span className="text-[12px] text-to-dangerText">{error}</span>}
     </form>
@@ -199,7 +307,7 @@ export function ClubAdmin() {
     setError(null);
     const [teamsRes, trainersRes, membershipsRes] = await Promise.all([
       supabase.from('teams').select('*').order('name'),
-      supabase.from('trainers').select('id, name, team_id').order('name'),
+      supabase.from('trainers').select('id, name, email, team_id').order('name'),
       supabase.from('trainer_team_memberships').select('trainer_id, team_id')
     ]);
     if (teamsRes.error || trainersRes.error || membershipsRes.error) {
@@ -280,7 +388,14 @@ export function ClubAdmin() {
                   </span>
                 </button>
                 {openTeamId === team.id && (
-                  <AddTrainerForm team={team} onChanged={load} onClose={() => setOpenTeamId(null)} />
+                  <AddTrainerForm
+                    team={team}
+                    allTeams={teams}
+                    clubTrainers={clubTrainers}
+                    memberships={memberships}
+                    onChanged={load}
+                    onClose={() => setOpenTeamId(null)}
+                  />
                 )}
               </div>
             );
