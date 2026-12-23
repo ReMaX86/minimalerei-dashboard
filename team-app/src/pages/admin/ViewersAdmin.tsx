@@ -22,9 +22,25 @@ import type { Viewer } from '../../types/database';
 // und der Kader-Status fürs nächste Spiel steckt in NextGameSquadCard.tsx
 // auf der Spiele-Seite, die für role==='viewer' nicht gesperrt ist — beides
 // SIEHT ein Betrachter heute tatsächlich, anders als die Vorlage annahm.
+//
+// Team- und Kampfgericht-Reiter (Migration 0096) sind davon unabhängig pro
+// Betrachter ein-/ausschaltbar — deshalb unten nicht mehr fest, sondern aus
+// dem jeweiligen Betrachter (bzw. für die Übersichtskarte: aus den
+// Standardwerten eines neu angelegten Betrachters) berechnet.
+const FIXED_SIEHT_ITEMS = ['Spielplan', 'Tabelle', 'Training', 'Kader'];
+const FIXED_SIEHT_NICHT_ITEMS = ['Trikots', 'Admin'];
 
-const SIEHT_ITEMS = ['Spielplan', 'Tabelle', 'Kampfgericht', 'Training', 'Kader'];
-const SIEHT_NICHT_ITEMS = ['Trikots', 'Admin'];
+function rightsFor(v: { show_team: boolean; show_officiating: boolean }) {
+  const sieht = [...FIXED_SIEHT_ITEMS];
+  const siehtNicht = [...FIXED_SIEHT_NICHT_ITEMS];
+  for (const [label, on] of [
+    ['Team', v.show_team],
+    ['Kampfgericht', v.show_officiating]
+  ] as const) {
+    (on ? sieht : siehtNicht).push(label);
+  }
+  return { sieht, siehtNicht };
+}
 
 type View = 'list' | 'detail';
 
@@ -81,7 +97,17 @@ function BackIcon() {
   );
 }
 
-function RightsCard({ lede, heading }: { lede?: string; heading?: string }) {
+function RightsCard({
+  lede,
+  heading,
+  sieht,
+  siehtNicht
+}: {
+  lede?: string;
+  heading?: string;
+  sieht: string[];
+  siehtNicht: string[];
+}) {
   return (
     <div className="flex flex-col gap-2.5 rounded-to-xl border border-to-border bg-to-surface p-4">
       {heading && <span className="to-data text-[10px] tracking-[0.12em] text-to-textDisabled">{heading}</span>}
@@ -89,7 +115,7 @@ function RightsCard({ lede, heading }: { lede?: string; heading?: string }) {
       <div className="flex gap-3.5">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="to-data text-[9px] tracking-[0.12em] text-to-accent">SIEHT</span>
-          {SIEHT_ITEMS.map((item) => (
+          {sieht.map((item) => (
             <span key={item} className="flex items-center gap-1.5 text-[12px] text-to-text2">
               <SmallCheckIcon />
               {item}
@@ -98,7 +124,7 @@ function RightsCard({ lede, heading }: { lede?: string; heading?: string }) {
         </div>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="to-data text-[9px] tracking-[0.12em] text-to-textDisabled">SIEHT NICHT</span>
-          {SIEHT_NICHT_ITEMS.map((item) => (
+          {siehtNicht.map((item) => (
             <span key={item} className="flex items-center gap-1.5 text-[12px] text-to-textDisabled">
               <SmallCrossIcon />
               {item}
@@ -206,6 +232,17 @@ export function ViewersAdmin() {
     }
   }
 
+  async function toggleTab(v: Viewer, field: 'show_team' | 'show_officiating') {
+    setError(null);
+    try {
+      const { error: updError } = await supabase.from('viewers').update({ [field]: !v[field] }).eq('id', v.id);
+      if (updError) throw updError;
+      await load();
+    } catch {
+      setError('Einstellung konnte nicht geändert werden.');
+    }
+  }
+
   async function copyCode(text: string, setDone: (v: boolean) => void) {
     try {
       await navigator.clipboard.writeText(text);
@@ -224,7 +261,10 @@ export function ViewersAdmin() {
     <div className="flex flex-col gap-3.5">
       {view === 'list' && (
         <>
-          <RightsCard lede="Betrachter schauen nur zu – z. B. ein Abteilungsleiter, der weder Spieler noch Trainer ist." />
+          <RightsCard
+            lede="Betrachter schauen nur zu – z. B. ein Abteilungsleiter, der weder Spieler noch Trainer ist. Team und Kampfgericht lassen sich pro Person einschalten."
+            {...rightsFor({ show_team: false, show_officiating: false })}
+          />
 
           <div className="flex flex-col gap-2.5 rounded-to-xl border border-to-border bg-to-surface p-4">
             <span className="to-data text-[10px] tracking-[0.12em] text-to-text3">NEUEN BETRACHTER ANLEGEN</span>
@@ -445,10 +485,50 @@ export function ViewersAdmin() {
             </span>
           </button>
 
-          <RightsCard heading="WAS DIESE PERSON SIEHT" />
-          <span className="-mt-2 text-[11px] leading-relaxed text-to-textDisabled">
-            Feste Rechte – für Betrachter gibt es nichts einzustellen.
-          </span>
+          <div className="flex flex-col overflow-hidden rounded-to-xl border border-to-border bg-to-surface">
+            <button
+              type="button"
+              onClick={() => toggleTab(selected, 'show_team')}
+              aria-pressed={selected.show_team}
+              className="flex min-h-[58px] items-center gap-3 border-b border-to-divider px-3.5 text-left"
+            >
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-sm font-medium text-to-text">Team-Reiter</span>
+                <span className="text-[11px] leading-snug text-to-textDisabled">Spielerprofile und -statistiken</span>
+              </span>
+              <span
+                className={`flex h-[26px] w-11 shrink-0 items-center rounded-to-pill border px-[3px] transition ${
+                  selected.show_team ? 'border-to-accent bg-to-accent' : 'border-to-line bg-to-surface2'
+                }`}
+              >
+                <span
+                  className={`h-[18px] w-[18px] rounded-full transition ${selected.show_team ? 'translate-x-[18px] bg-to-onAccent' : 'translate-x-0 bg-to-textDisabled'}`}
+                />
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleTab(selected, 'show_officiating')}
+              aria-pressed={selected.show_officiating}
+              className="flex min-h-[58px] items-center gap-3 px-3.5 text-left"
+            >
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-sm font-medium text-to-text">Kampfgericht-Reiter</span>
+                <span className="text-[11px] leading-snug text-to-textDisabled">Einsatzplan für Uhr/Anschreiber/Zeit</span>
+              </span>
+              <span
+                className={`flex h-[26px] w-11 shrink-0 items-center rounded-to-pill border px-[3px] transition ${
+                  selected.show_officiating ? 'border-to-accent bg-to-accent' : 'border-to-line bg-to-surface2'
+                }`}
+              >
+                <span
+                  className={`h-[18px] w-[18px] rounded-full transition ${selected.show_officiating ? 'translate-x-[18px] bg-to-onAccent' : 'translate-x-0 bg-to-textDisabled'}`}
+                />
+              </span>
+            </button>
+          </div>
+
+          <RightsCard heading="WAS DIESE PERSON SIEHT" {...rightsFor(selected)} />
         </>
       )}
 

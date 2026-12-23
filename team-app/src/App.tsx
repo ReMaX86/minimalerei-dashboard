@@ -37,7 +37,7 @@ function Shell({ title, hideHeader, children }: { title: string; hideHeader?: bo
 const SPLASH_SESSION_KEY = 'tipoff:splash-shown';
 
 export default function App() {
-  const { role, isAdmin, trainer, passwordRecovery } = useAuth();
+  const { role, isAdmin, trainer, viewer, passwordRecovery } = useAuth();
   const { flags, loading: flagsLoading } = useFeatureFlags();
   const location = useLocation();
 
@@ -144,7 +144,7 @@ export default function App() {
         <Route
           path="/kampfgericht"
           element={
-            flags.officiating ? (
+            flags.officiating && (role !== 'viewer' || viewer?.show_officiating) ? (
               <Shell title="Kampfgericht">
                 <Kampfgericht />
               </Shell>
@@ -165,7 +165,7 @@ export default function App() {
         <Route
           path="/team"
           element={
-            flags.player_profiles ? (
+            flags.player_profiles && (role !== 'viewer' || viewer?.show_team) ? (
               <Shell title="Team">
                 <PlayerProfiles />
               </Shell>

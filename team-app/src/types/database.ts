@@ -241,6 +241,10 @@ export interface Viewer {
   is_active: boolean;
   created_at: string;
   team_id: string;
+  // Migration 0096 — Team-/Kampfgericht-Reiter sind für Betrachter
+  // standardmäßig aus, pro Person in der Admin-Oberfläche einschaltbar.
+  show_team: boolean;
+  show_officiating: boolean;
 }
 
 export interface Game {

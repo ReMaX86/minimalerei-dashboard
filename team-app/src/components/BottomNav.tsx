@@ -71,9 +71,12 @@ const ITEMS: TabItem[] = [
   { key: 'duty', to: '/kampfgericht', label: 'Kampfgericht', end: false, Icon: DutyIcon }
 ];
 
-// Betrachter (z. B. Abteilungsleiter) sehen Spielplan, Team und
-// Kampfgericht, aber kein Trikots — dafür gibt es keine Spieler-/
-// Trainer-Rechte. Spiele-Tab schließt auch das Live-Stats-Tracking ein
+// Betrachter (z. B. Abteilungsleiter) sehen fest Start und Spiele — kein
+// Trikots, dafür gibt es keine Spieler-/Trainer-Rechte. Team- und
+// Kampfgericht-Reiter sind standardmäßig aus und werden unten nur
+// eingeblendet, wenn der jeweilige Betrachter das in der Admin-
+// Oberfläche (ViewersAdmin.tsx, Migration 0096) explizit freigeschaltet
+// bekommen hat. Spiele-Tab schließt auch das Live-Stats-Tracking ein
 // (Übernahme-Button dort wie bei Spielern/Trainern, siehe Migration 0045).
 const VIEWER_ITEMS: TabItem[] = [
   { key: 'start', to: '/', label: 'Start', end: true, Icon: HomeIcon },
@@ -94,18 +97,19 @@ const NO_BADGES = new Set<string>();
 // Tab-Leiste — DESIGN.md/elements/08-menueleiste/PROMPT.md: schwebende
 // Kapsel-Leiste, aktives Ziel wird zur breiteren Volt-Kapsel mit Text.
 export function BottomNav() {
-  const { role, isAdmin } = useAuth();
+  const { role, isAdmin, viewer } = useAuth();
   const { flags } = useFeatureFlags();
 
   let items = role === 'viewer' ? VIEWER_ITEMS : ITEMS;
   if (!flags.kits) items = items.filter((i) => i.key !== 'kits');
-  if (!flags.officiating) items = items.filter((i) => i.key !== 'duty');
+  if (!flags.officiating || (role === 'viewer' && !viewer?.show_officiating)) items = items.filter((i) => i.key !== 'duty');
   if (flags.player_profiles) {
     // Team direkt hinter Spiele einreihen, nicht ans Ende anhängen — Spiele
     // steht in ITEMS wie in VIEWER_ITEMS an Index 1.
     const gamesIdx = items.findIndex((i) => i.key === 'games');
     items = [...items.slice(0, gamesIdx + 1), { key: 'team', to: '/team', label: 'Team', end: false, Icon: TeamIcon }, ...items.slice(gamesIdx + 1)];
   }
+  if (role === 'viewer' && !viewer?.show_team) items = items.filter((i) => i.key !== 'team');
   if (isAdmin) {
     items = [...items, { key: 'admin', to: '/admin', label: 'Admin', end: false, Icon: AdminIcon }];
   }
